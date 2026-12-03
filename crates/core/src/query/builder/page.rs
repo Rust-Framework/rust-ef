@@ -67,8 +67,8 @@ where
     /// - **Entity page**: the returned items are entities (`T` need not be
     ///   `Serialize`). Map them to the response DTO with
     ///   [`PagedResult::map_items`] before serializing.
-    /// - **Stable order**: the caller supplies `order_by_field` /
-    ///   `order_by_field_desc` before calling; the last ordering column must be
+    /// - **Stable order**: the caller supplies `order_by` /
+    ///   `order_by_desc` before calling; the last ordering column must be
     ///   unique (e.g. the primary key) so rows cannot shift between pages.
     ///
     /// The supported query shapes are the ones of [`to_list`](Self::to_list) and
@@ -81,8 +81,8 @@ where
     ///     .set::<Order>()
     ///     .query()
     ///     .filter(linq!(|o: Order| o.tenant_id == tenant_id))
-    ///     .order_by_field_desc(Order::created_at)
-    ///     .then_by_field_desc(Order::id) // unique tie-breaker
+    ///     .order_by_desc(Order::created_at)
+    ///     .then_by_desc(Order::id) // unique tie-breaker
     ///     .to_page(&req.paging)
     ///     .await?;
     ///

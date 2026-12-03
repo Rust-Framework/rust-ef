@@ -5,8 +5,8 @@
 //!
 //! ```ignore
 //! let page = ctx.set::<Order>().query()
-//!     .order_by_field(Order::created_at)
-//!     .then_by_field(Order::id)
+//!     .order_by(Order::created_at)
+//!     .then_by(Order::id)
 //!     .to_page(&paging)
 //!     .await?;
 //! ```
@@ -22,7 +22,7 @@
 //! It is implemented for scalar values (`i*`, `u*`, floats, `bool`, `String`),
 //! `Option<T: Sortable>`, and the feature-gated `chrono` / `uuid` / `decimal`
 //! types. Blobs (`Vec<u8>`), JSON values and arbitrary structs deliberately do
-//! not implement it, so `order_by_field(Entity::payload)` fails to compile.
+//! not implement it, so `order_by(Entity::payload)` fails to compile.
 
 use std::marker::PhantomData;
 
@@ -44,7 +44,7 @@ use std::marker::PhantomData;
 /// }
 ///
 /// fn order_blob(query: rust_ef::query::QueryBuilder<Blob>) {
-///     query.order_by_field(Blob::payload); // Vec<u8> is not Sortable
+///     query.order_by(Blob::payload); // Vec<u8> is not Sortable
 /// }
 /// ```
 pub trait Sortable {}

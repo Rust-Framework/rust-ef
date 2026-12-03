@@ -63,7 +63,7 @@ async fn test_clone_preserves_state() {
     let base = ctx
         .set::<CloneItem>()
         .query()
-        .order_by_field(CloneItem::value)
+        .order_by(CloneItem::value)
         .take(3);
     let copy = base.clone();
     // Both should return the same 3 rows (first three by value ascending).

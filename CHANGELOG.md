@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.10.0] — 2026-12-03 — 命名简化（order_by_field → order_by）
+
+> 注意：本次为破坏性改名（移除旧名 `order_by_field` 等）。按 SemVer 建议主版本升级；
+> 本项目按维护者决定采用 minor 版本。依赖 `rust-ef = "2.9"` 的项目在 `cargo update`
+> 升到 2.10 后，需将 `order_by_field*` 调用改为 `order_by*` / `then_by*`。
+
+### Changed（BREAKING）
+- `QueryBuilder` 类型化排序方法去掉冗余的 `_field` 后缀：
+  - `order_by_field` → `order_by`
+  - `order_by_field_desc` → `order_by_desc`
+  - `then_by_field` → `then_by`
+  - `then_by_field_desc` → `then_by_desc`
+- 全部调用点、宏展开、文档、测试与示例已同步。类型安全仍来自 `Field<T, V>` 参数签名（`Sortable` 约束不变）。
+- 保留 `order_by_raw` / `order_by_desc_raw`：`linq!` 宏依赖其 unchecked 能力，用于聚合别名与表达式排序，属功能需求而非兼容别名。
+
+### Not changed（核实为必要语义，非冗余）
+- `get_owned` / `get_async` / `get_keyed` 等后缀表达所有权、异步与键控语义。
+- `to_list_rows` / `select_items` 的 `rows` / `items` 表示不同返回形态。
+- `public_detail()` 为跨 crate 的客户端可见文本安全契约，非简单别名。
+
 ## [2.9.1] — 2026-11-24 — 下游反馈修复：驱动错误分类、事务错误映射、upsert 增量、Predicate 集合种子
 
 > **English** · **简体中文**
@@ -20,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > statement atomic upsert-increment, and the host can share one `Arc<DbContextOptions>` with durable
 > components such as `EfIdempotencyStore`. One small breaking rename is included: the unchecked
 > string ordering entries `order_by`/`order_by_desc` are now `order_by_raw`/`order_by_desc_raw`, and
-> the typed `order_by_field*` methods are the primary ordering API. No public type was removed;
+> the typed `order_by*` methods are the primary ordering API. No public type was removed;
 > `ISqlGenerator` only gains a default method.
 
 #### English
@@ -51,15 +71,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Typed column handles (`Field<E, V>`)** — `#[derive(EntityType)]` now emits one `Field`
   constant per persisted scalar field, named after the Rust field and carrying the physical
   column name (`Order::created_at`, including `#[column("legacy")]` renames). `QueryBuilder` gains
-  `order_by_field` / `order_by_field_desc` / `then_by_field` / `then_by_field_desc`, so ordering can
+  `order_by` / `order_by_desc` / `then_by` / `then_by_desc`, so ordering can
   be written without a string:
-  `query.order_by_field(Order::created_at).then_by_field_desc(Order::id)`. The constructor is
-  doc-hidden; typos and renamed fields now fail at compile time. `order_by_field*` requires
+  `query.order_by(Order::created_at).then_by_desc(Order::id)`. The constructor is
+  doc-hidden; typos and renamed fields now fail at compile time. `order_by*` requires
   `Sortable`: implemented for integers/floats/bool/char/String, `Option<T: Sortable>`, and the
   feature-gated `chrono`/`uuid`/`decimal` types; blobs (`Vec<u8>`) and JSON values are rejected at
   compile time (a `compile_fail` doc test covers it). 2.9.1 removes the ambiguous string entry: the
   string ordering methods are now explicitly `order_by_raw` / `order_by_desc_raw` (the unchecked
-  entry used by `linq!` expansion and projection-alias ordering), while `order_by_field*` is the
+  entry used by `linq!` expansion and projection-alias ordering), while `order_by*` is the
   primary ordering API. `column!` keeps returning `&str`.
 - **`impl From<EFError> for rust_core::AppError`.** The persistence boundary now converts into
   the shared carrier without a Web adapter: business errors (`NotFound`/`ModelValidation`/
@@ -123,13 +143,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   冲突目标与 `upsert` 一样是主键。
 - **类型化列句柄 `Field<E, V>`**：`#[derive(EntityType)]` 为每个持久化标量字段生成一个 `Field`
   常量（字段名命名，携带物理列名，`#[column("legacy")]` 改名不影响调用点），`QueryBuilder` 新增
-  `order_by_field` / `order_by_field_desc` / `then_by_field` / `then_by_field_desc`：
-  `query.order_by_field(Order::created_at).then_by_field_desc(Order::id)`。构造器 doc-hidden；
-  拼错/改名在编译期失败。`order_by_field*` 要求 `Sortable`：整数/浮点/bool/char/String、
+  `order_by` / `order_by_desc` / `then_by` / `then_by_desc`：
+  `query.order_by(Order::created_at).then_by_desc(Order::id)`。构造器 doc-hidden；
+  拼错/改名在编译期失败。`order_by*` 要求 `Sortable`：整数/浮点/bool/char/String、
   `Option<T: Sortable>` 与 feature-gated 的 `chrono`/`uuid`/`decimal` 类型可用；blob（`Vec<u8>`）
   与 JSON 值在编译期被拒绝（`compile_fail` 文档测试覆盖）。2.9.1 已移除歧义入口：字符串排序方法
   改为显式 `order_by_raw` / `order_by_desc_raw`（不做类型校验，供 `linq!` 展开与投影别名排序使
-  用），主入口是 `order_by_field*`；`column!` 仍返回 `&str`。
+  用），主入口是 `order_by*`；`column!` 仍返回 `&str`。
 - **`impl From<EFError> for rust_core::AppError`**：持久层边界直接转成共享载体，不再需要 Web
   适配层。业务错误（`NotFound`/`ModelValidation`/`ConcurrencyConflict`）保留文案；驱动派生载荷
   （`Query`/`TypeConversion`/`UniqueViolation`）用固定客户端文案，SQL/列/约束名只进 operator

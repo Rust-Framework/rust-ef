@@ -40,7 +40,7 @@ predicate = predicate.and_opt(
 let query = ctx.set::<Product>().query().filter(predicate);
 let total = query.clone().count().await?;                 // 与列表共用同一份条件
 let rows = query
-    .order_by_field_desc(Product::created_at)
+    .order_by_desc(Product::created_at)
     .take(20)
     .to_list()
     .await?;
@@ -82,13 +82,13 @@ let sorted = linq!(ctx.set::<Blog>(), |b: Blog| b.published;
 let sorted = ctx
     .set::<Blog>()
     .query()
-    .order_by_field(Blog::created_at)
-    .then_by_field_desc(Blog::id) // 末位唯一列，翻页稳定
+    .order_by(Blog::created_at)
+    .then_by_desc(Blog::id) // 末位唯一列，翻页稳定
     .to_list()
     .await?;
 ```
 
-`order_by_field*` 只接受实现了 `Sortable` 的字段类型：整数/浮点/`bool`/`char`/`String`、
+`order_by*` 只接受实现了 `Sortable` 的字段类型：整数/浮点/`bool`/`char`/`String`、
 `Option<T: Sortable>`，以及启用对应 feature 的 `chrono`/`uuid`/`decimal` 类型；`Vec<u8>`、
 JSON 值等不可排序列在编译期报错。
 
@@ -103,7 +103,7 @@ JSON 值等不可排序列在编译期报错。
 **绝不能把请求参数直接传给 raw 入口**：需要「用户可选排序字段」时，把请求值映射到
 `Entity::field` 或白名单常量后再调用。`column!` 仍返回 `&str`，可直接喂给 raw 入口。
 `SelectQueryBuilder::order_by` / `order_by_desc` 是按 SELECT 别名排序的另一个 builder 入口，
-不是实体列排序；实体列排序请用 `order_by_field*`。
+不是实体列排序；实体列排序请用 `order_by*`。
 
 ## 分页
 
@@ -131,8 +131,8 @@ let page = ctx
     .set::<Order>()
     .query()
     .filter(linq!(|o: Order| o.tenant_id == tenant_id))   // count 与列表共用同一条过滤链
-    .order_by_field_desc(Order::created_at)
-    .then_by_field_desc(Order::id)                        // 末位唯一列，翻页稳定
+    .order_by_desc(Order::created_at)
+    .then_by_desc(Order::id)                        // 末位唯一列，翻页稳定
     .to_page(&req.paging)                                 // PagedRequest { page, page_size }
     .await?;
 

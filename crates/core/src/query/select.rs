@@ -138,7 +138,7 @@ impl<T: IEntityType> SelectQueryBuilder<T> {
     /// This is **alias ordering**, not entity-column ordering: `column` must be
     /// a projection alias (`"sum_amount"`) or a projected column, and it is
     /// emitted verbatim without any field-type check. For entity columns use
-    /// `QueryBuilder::order_by_field` on the entity query before projecting.
+    /// `QueryBuilder::order_by` on the entity query before projecting.
     /// [`Self::order_by_raw`] is the explicit raw spelling of the same
     /// operation (used by `linq!` expansion, which cannot know whether the chain
     /// is still a `QueryBuilder`).

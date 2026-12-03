@@ -12,7 +12,7 @@ impl<T: IEntityType> QueryBuilder<T> {
     ///
     /// This is the **unchecked** entry: `column` is emitted verbatim and is not
     /// checked against the entity's fields, so a typo becomes a runtime SQL
-    /// error. Never pass request data. Prefer [`Self::order_by_field`]; use raw
+    /// error. Never pass request data. Prefer [`Self::order_by`]; use raw
     /// only for something a typed handle cannot express (a projection alias, an
     /// expression, or a macro expansion such as `linq!`).
     pub fn order_by_raw(mut self, column: &str) -> Self {
@@ -27,7 +27,7 @@ impl<T: IEntityType> QueryBuilder<T> {
     ///
     /// This is the **unchecked** entry: `column` is emitted verbatim and is not
     /// checked against the entity's fields, so a typo becomes a runtime SQL
-    /// error. Never pass request data. Prefer [`Self::order_by_field_desc`];
+    /// error. Never pass request data. Prefer [`Self::order_by_desc`];
     /// use raw only for something a typed handle cannot express (a projection
     /// alias, an expression, or a macro expansion such as `linq!`).
     pub fn order_by_desc_raw(mut self, column: &str) -> Self {
@@ -44,26 +44,26 @@ impl<T: IEntityType> QueryBuilder<T> {
     /// a typo or a renamed field is a compile error instead of a runtime SQL
     /// error. This is the primary ordering entry; [`Self::order_by_raw`] exists
     /// only for aliases/expressions a typed handle cannot represent.
-    pub fn order_by_field<V: Sortable>(self, field: Field<T, V>) -> Self {
+    pub fn order_by<V: Sortable>(self, field: Field<T, V>) -> Self {
         self.order_by_raw(field.column())
     }
 
     /// Adds a descending ORDER BY from a typed [`Field`] handle.
-    pub fn order_by_field_desc<V: Sortable>(self, field: Field<T, V>) -> Self {
+    pub fn order_by_desc<V: Sortable>(self, field: Field<T, V>) -> Self {
         self.order_by_desc_raw(field.column())
     }
 
     /// Adds the next ascending ORDER BY column from a typed [`Field`] handle.
     ///
-    /// Same semantics as [`Self::order_by_field`]; the name expresses "this is a
+    /// Same semantics as [`Self::order_by`]; the name expresses "this is a
     /// tie-breaker after the previous ordering" (SQL has no separate clause).
-    pub fn then_by_field<V: Sortable>(self, field: Field<T, V>) -> Self {
-        self.order_by_field(field)
+    pub fn then_by<V: Sortable>(self, field: Field<T, V>) -> Self {
+        self.order_by(field)
     }
 
     /// Adds the next descending ORDER BY column from a typed [`Field`] handle.
-    pub fn then_by_field_desc<V: Sortable>(self, field: Field<T, V>) -> Self {
-        self.order_by_field_desc(field)
+    pub fn then_by_desc<V: Sortable>(self, field: Field<T, V>) -> Self {
+        self.order_by_desc(field)
     }
 
     /// Marks this query as `SELECT DISTINCT`.
