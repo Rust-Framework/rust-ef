@@ -24,6 +24,12 @@ crates.io 制品的下载验证）。
 
 ## 1. 发布前检查（本地或 CI 全绿）
 
+**前置条件：`rust-dix` 必须与 `rust-ef` 同级。** `crates/core` 通过
+`rust-core = { version = "0.1", path = "../rust-dix/crates/core" }` 引用兄弟仓库，缺了
+它任何 `cargo` 命令都会以 `failed to load manifest for dependency rust-core` 失败。CI
+的每个 job 都在 `actions/checkout` 之后跑 `./.github/actions/prepare-siblings` 把
+`Rust-Framework/rust-dix` clone 到同级目录；本地照此保持 `../rust-dix` 存在即可。
+
 ```bash
 # 工作区干净且与远端一致
 git status --short          # 必须为空
@@ -37,7 +43,11 @@ cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.publi
 cargo tree -i rust-dix
 
 # 代码与文档门禁（与 CI 的 lint/docs/semver job 等价）
-cargo fmt --all -- --check
+# 注意用 -p 逐个指定本仓 crate：`cargo fmt --all` 会连带格式化兄弟仓库 rust-dix
+cargo fmt -p rust-ef -p rust-ef-macros -p rust-ef-sqlite -p rust-ef-postgres \
+  -p rust-ef-mysql -p rust-ef-cli -p rust-ef-blog-example \
+  -p rust-ef-soft-delete-example -p rust-ef-audit-example \
+  -p rust-ef-providers-example -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --workspace --all-targets --features chrono,uuid,decimal -- -D warnings
 cargo clippy --workspace --all-targets --all-features -- -D warnings

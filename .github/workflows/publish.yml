@@ -30,6 +30,7 @@ jobs:
         with:
           # cargo-semver-checks needs the release tag it compares against.
           fetch-depth: 0
+      - uses: ./.github/actions/prepare-siblings
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -68,8 +69,18 @@ jobs:
       # The release preflight deliberately mirrors the `lint`/`docs` jobs of
       # ci.yml: a commit that cannot pass CI must never reach crates.io (a
       # published version can only be yanked, never replaced).
-      - name: Format check
-        run: cargo fmt --all -- --check
+      - name: Format check (workspace packages only)
+        run: |
+          set -euo pipefail
+          # `cargo fmt --all` also formats local path dependencies, i.e. the
+          # sibling rust-dix checkout, whose own formatting is not this repo's
+          # gate. Format exactly the packages this workspace publishes.
+          pkgs=""
+          for name in $(cargo metadata --no-deps --format-version 1 | jq -r '.packages[].name'); do
+            pkgs="$pkgs -p $name"
+          done
+          # shellcheck disable=SC2086
+          cargo fmt $pkgs --check
 
       - name: Clippy (default features)
         run: cargo clippy --workspace --all-targets -- -D warnings
@@ -143,6 +154,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-siblings
       - uses: dtolnay/rust-toolchain@stable
       - uses: taiki-e/install-action@v2
         with:
@@ -194,6 +206,7 @@ jobs:
       RUST_EF_MYSQL_URL: mysql://root:test@localhost:3306/rust_ef_test
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-siblings
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Provider parity (generate -> apply -> introspect)
@@ -221,6 +234,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-siblings
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Resolve release version

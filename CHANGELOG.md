@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased] — CI：同级 `rust-dix` 检出（无 crate 变更）
+
+> 一句话：`crates/core` 用 `path = "../rust-dix/crates/core"` 引用兄弟仓库，而 CI 只
+> checkout 了 rust-ef 自己——所以自 rust-dix 拆仓起，**每一个** job 都在
+> `cargo metadata` 阶段以 `failed to load manifest for dependency rust-core` 失败，
+> `v2.11.0` 的发布流水线也因此没跑到 publish（crate 是手工按依赖序发布的）。
+
+### Fixed（CI）
+
+- 新增组合 action `.github/actions/prepare-siblings`：把
+  `Rust-Framework/rust-dix` clone 到 `$GITHUB_WORKSPACE` 的同级目录（即
+  `../rust-dix`），并在 `rust-core` 版本落到 `0.1.x` 之外时直接报错。`ci.yml` 的
+  8 个 job 与 `publish.yml` 的 4 个 job 都在 `actions/checkout` 之后调用它。
+- 格式门禁改为只检查本仓 crate（`cargo metadata --no-deps` 的包名逐个 `-p`）：
+  `cargo fmt --all` 会连带格式化 `../rust-dix`，用兄弟仓库的格式偏差卡本仓 CI 是错的。
+- `docs/RELEASE.md` 补上"`rust-dix` 必须同级"的前置条件与新的 fmt 命令。
+
+---
+
 ## [2.11.0] — 2026-12-15 — 运行时标识符统一加引号（保留字表名/列名可用）
 
 > 一句话：2.10 的 DDL 与写路径给标识符加了引号，运行时的 `FROM` / `JOIN` /

@@ -1,0 +1,36 @@
+name: Prepare sibling checkouts
+description: >-
+  Clone the sibling `rust-*` repositories this workspace references by path.
+  `rust-ef` reaches `rust-core` through `../rust-dix/crates/core`, so a bare
+  checkout of this repository cannot even load its workspace manifest — every
+  cargo command dies with "failed to load manifest for dependency `rust-core`".
+  Run this after `actions/checkout` and before any cargo command.
+
+inputs:
+  rust-dix-ref:
+    description: Branch, tag or SHA of `Rust-Framework/rust-dix` to check out.
+    required: false
+    default: main
+
+runs:
+  using: composite
+  steps:
+    - name: Clone rust-dix beside this repository
+      shell: bash
+      run: |
+        set -euo pipefail
+        target="$(dirname "$GITHUB_WORKSPACE")/rust-dix"
+        if [ -f "$target/crates/core/Cargo.toml" ]; then
+          echo "rust-dix already present at $target"
+        else
+          git clone --quiet https://github.com/Rust-Framework/rust-dix.git "$target"
+          git -C "$target" checkout --quiet "${{ inputs.rust-dix-ref }}"
+        fi
+        core_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$target/crates/core/Cargo.toml" | head -n1)"
+        echo "rust-core (path dependency) version: ${core_version:-unknown}"
+        # The workspace declares `rust-core = { version = "0.1", path = ... }`;
+        # fail early and clearly if the sibling moved out of that range.
+        case "$core_version" in
+          0.1|0.1.*) ;;
+          *) echo "::error::rust-dix crates/core is $core_version, outside rust-ef's `version = \"0.1\"` requirement"; exit 1 ;;
+        esac

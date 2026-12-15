@@ -14,12 +14,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-siblings
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
-      - name: Format check
-        run: cargo fmt --all --check
+      - name: Format check (workspace packages only)
+        run: |
+          set -euo pipefail
+          # `cargo fmt --all` also formats local path dependencies, i.e. the
+          # sibling rust-dix checkout, whose own formatting is not this repo's
+          # gate. Format exactly the packages this workspace publishes.
+          pkgs=""
+          for name in $(cargo metadata --no-deps --format-version 1 | jq -r '.packages[].name'); do
+            pkgs="$pkgs -p $name"
+          done
+          # shellcheck disable=SC2086
+          cargo fmt $pkgs --check
       - name: Clippy (default features)
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Clippy (chrono/uuid/decimal features)
@@ -45,6 +56,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-siblings
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Verify publishable crate packaging metadata
@@ -69,6 +81,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-siblings
       - uses: dtolnay/rust-toolchain@stable
       - uses: taiki-e/install-action@v2
         with:
@@ -93,6 +106,7 @@ jobs:
         with:
           # The baseline is a git tag: full history is required.
           fetch-depth: 0
+      - uses: ./.github/actions/prepare-siblings
       - uses: dtolnay/rust-toolchain@stable
       - uses: taiki-e/install-action@v2
         with:
@@ -105,6 +119,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-siblings
       - uses: dtolnay/rust-toolchain@1.95.0
       - uses: Swatinem/rust-cache@v2
       - name: Check workspace on MSRV
@@ -148,6 +163,7 @@ jobs:
       RUST_EF_MYSQL_URL: mysql://root:test@localhost:3306/rust_ef_test
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-siblings
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Run tests
@@ -202,6 +218,7 @@ jobs:
       RUST_EF_MYSQL_URL: mysql://root:test@localhost:3306/rust_ef_test
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-siblings
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Provider parity (generate -> apply -> introspect)
@@ -260,6 +277,7 @@ jobs:
       RUST_EF_PG_URL: postgres://postgres:postgres@127.0.0.1:5432/ef_ci?sslmode=disable
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-siblings
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Provider parity (real MySQL + PostgreSQL)
