@@ -30,7 +30,7 @@ use std::marker::PhantomData;
 ///
 /// The blanket-looking set is explicit on purpose: a blob/JSON column must not
 /// be ordered even though SQLite would accept it, and a blanket impl would make
-/// every type sortable. See the [module docs](self).
+/// every type sortable. See the module docs.
 ///
 /// ```compile_fail
 /// use rust_ef::prelude::*;
@@ -78,7 +78,7 @@ impl Sortable for rust_decimal::Decimal {}
 
 /// A persisted column handle: the column name plus the Rust field type.
 ///
-/// Created by `#[derive(EntityType)]`; see the [module docs](self).
+/// Created by `#[derive(EntityType)]`; see the module docs.
 pub struct Field<E, V> {
     column: &'static str,
     _marker: PhantomData<fn() -> (E, V)>,
