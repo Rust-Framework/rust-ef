@@ -60,6 +60,8 @@ mdbook build docs/rust-ef                    # 文档站可构建（mdBook 0.5.4
 # 公开 API 的 SemVer 门禁（CI job `semver`；baseline 为最近一个已发布 tag，
 # 已文档化的 breaking 在 workspace Cargo.toml 的
 # [workspace.metadata.cargo-semver-checks.lints] 中登记）
+# 本地先 `cargo install cargo-semver-checks --version 0.52.0 --locked`：CI 固定 0.52.0，
+# 否则新版本会带进新的 lint，让门禁在"代码没动"的情况下变红
 cargo semver-checks --package rust-ef --baseline-rev v2.6.0
 
 # 打包/发布演练

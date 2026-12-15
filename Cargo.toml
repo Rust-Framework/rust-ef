@@ -121,6 +121,14 @@ trait_removed_supertrait = "allow"
 enum_struct_variant_field_added = "allow"
 enum_struct_variant_field_missing = "allow"
 enum_variant_missing = "allow"
+# `BoolExpr` gained variants across the 2.7-2.9 line (`Filter`, `Raw`,
+# `Exists`, `NotExists`, `InSubquery`, `NotInSubquery`, ...) while the v2.6.0
+# baseline was still an exhaustive enum. Same documented 2.9.0 break as
+# `enum_marked_non_exhaustive` above — the enum has been `#[non_exhaustive]`
+# since 2.9.0 precisely so that later query kinds are additive. This lint only
+# exists since cargo-semver-checks 0.52, which the gate now pins; it is not a
+# 2.11 regression. CHANGELOG 2.9.0 "Breaking"; migration guide §3 item 4.
+enum_variant_added = "allow"
 # `ISqlGenerator::select()` was removed in 2.11.0: nothing in the crate ever
 # called it, and it was a second "looks correct" SELECT assembler that would
 # drift from the query compiler now that identifiers are always quoted.

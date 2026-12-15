@@ -24,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   8 个 job 与 `publish.yml` 的 4 个 job 都在 `actions/checkout` 之后调用它。
 - 格式门禁改为只检查本仓 crate（`cargo metadata --no-deps` 的包名逐个 `-p`）：
   `cargo fmt --all` 会连带格式化 `../rust-dix`，用兄弟仓库的格式偏差卡本仓 CI 是错的。
+- `cargo-semver-checks` 在 CI 里固定为 `0.52.0`：门禁一旦跑起来，0.51 → 0.52 新增的
+  `enum_variant_added` 立刻把 2.7–2.9 期间给 `BoolExpr` 加变体（`Filter` / `Raw` /
+  `Exists` / `InSubquery` …）判为 major 破坏——这是 2.9.0 已文档化的同一处破坏（该枚举
+  正是为此在 2.9.0 标了 `#[non_exhaustive]`），不是 2.11 的回归。已在
+  `[workspace.metadata.cargo-semver-checks.lints]` 追加该 lint 并写明理由；固定版本是为了
+  让门禁的 lint 集合不再随工具升级而静默变化。
 - `docs/RELEASE.md` 补上"`rust-dix` 必须同级"的前置条件与新的 fmt 命令。
 
 ---

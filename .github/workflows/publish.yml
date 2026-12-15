@@ -109,7 +109,7 @@ jobs:
       - name: SemVer (public API vs v2.6.0)
         uses: taiki-e/install-action@v2
         with:
-          tool: cargo-semver-checks
+          tool: cargo-semver-checks@0.52.0
       - name: Check rust-ef public API against v2.6.0
         run: cargo semver-checks --package rust-ef --baseline-rev v2.6.0
 
