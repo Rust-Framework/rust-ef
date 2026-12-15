@@ -89,7 +89,7 @@ fn process_level_consumer_and_scoped_context_share_one_pool() {
         .singleton(|resolver| {
             // §15 target shape: the store resolves the host options from DI.
             let options = resolver
-                .resolve_arc::<DbContextOptions>()
+                .resolve::<DbContextOptions>()
                 .expect("DbContextOptions");
             Arc::new(FakeDurableStore { options })
         })

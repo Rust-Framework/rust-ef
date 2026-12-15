@@ -19,19 +19,6 @@ impl Default for PostgresSqlGenerator {
 }
 
 impl ISqlGenerator for PostgresSqlGenerator {
-    fn select(&self, table: &str, columns: &[&str]) -> String {
-        let cols = if columns.is_empty() {
-            "*".to_string()
-        } else {
-            columns
-                .iter()
-                .map(|c| self.quote_identifier(c))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        format!("SELECT {} FROM {}", cols, self.quote_identifier(table))
-    }
-
     fn insert(&self, table: &str, columns: &[&str], returning: bool) -> String {
         let cols = columns
             .iter()
@@ -251,14 +238,6 @@ impl ISqlGenerator for PostgresSqlGenerator {
 
     fn parameter_placeholder(&self, index: usize) -> String {
         format!("${}", index)
-    }
-
-    fn quote_identifier(&self, identifier: &str) -> String {
-        identifier
-            .split('.')
-            .map(|part| format!("\"{}\"", part.replace('"', "\"\"")))
-            .collect::<Vec<_>>()
-            .join(".")
     }
 
     fn auto_increment_syntax(&self) -> &'static str {

@@ -45,7 +45,7 @@ fn order_by_emits_the_same_order_by_as_the_raw_entry() {
         .to_sql();
     assert_eq!(typed, raw);
     assert!(
-        typed.contains("ORDER BY created_at ASC, id DESC"),
+        typed.contains("ORDER BY \"created_at\" ASC, \"id\" DESC"),
         "{typed}"
     );
 }

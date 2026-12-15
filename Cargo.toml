@@ -14,7 +14,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "2.10.0"
+version = "2.11.0"
 edition = "2021"
 rust-version = "1.95"
 license = "MIT"
@@ -121,3 +121,13 @@ trait_removed_supertrait = "allow"
 enum_struct_variant_field_added = "allow"
 enum_struct_variant_field_missing = "allow"
 enum_variant_missing = "allow"
+# `ISqlGenerator::select()` was removed in 2.11.0: nothing in the crate ever
+# called it, and it was a second "looks correct" SELECT assembler that would
+# drift from the query compiler now that identifiers are always quoted.
+# CHANGELOG 2.11.0 "Removed (BREAKING)".
+trait_method_missing = "allow"
+# `cascade::m2m_insert_sql` gained a leading `gen: &dyn ISqlGenerator` in
+# 2.11.0 so the join table, both join columns and the placeholders follow the
+# provider's rules (the old signature interpolated them raw and hard-coded
+# `?`, which cannot work on PostgreSQL). CHANGELOG 2.11.0 "Removed (BREAKING)".
+function_parameter_count_changed = "allow"

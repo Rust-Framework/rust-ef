@@ -305,9 +305,6 @@ use rust_ef::provider::ISqlGenerator;
 struct PgLikeGenerator;
 
 impl ISqlGenerator for PgLikeGenerator {
-    fn select(&self, _: &str, _: &[&str]) -> String {
-        String::new()
-    }
     fn insert(&self, _: &str, _: &[&str], _: bool) -> String {
         String::new()
     }
@@ -329,9 +326,6 @@ impl ISqlGenerator for PgLikeGenerator {
     fn parameter_placeholder(&self, index: usize) -> String {
         format!("${index}")
     }
-    fn quote_identifier(&self, identifier: &str) -> String {
-        format!("\"{identifier}\"")
-    }
     fn auto_increment_syntax(&self) -> &'static str {
         "SERIAL"
     }
@@ -349,7 +343,7 @@ fn test_pg_single_typed_cte_uses_dollar_n() {
 
     let sql = query.state().to_sql_with(&PgLikeGenerator);
     assert!(
-        sql.contains("WHERE salary > $1"),
+        sql.contains("WHERE \"salary\" > $1"),
         "PG typed CTE body should use $1 placeholder, got: {sql}"
     );
     assert!(
@@ -375,12 +369,12 @@ fn test_pg_multiple_typed_ctes_contiguous_placeholders() {
 
     // First CTE body: salary > $1
     assert!(
-        sql.contains("salary > $1"),
+        sql.contains("\"salary\" > $1"),
         "first CTE should use $1, got: {sql}"
     );
     // Second CTE body: dept = $2 (NOT $1 — that was the bug)
     assert!(
-        sql.contains("dept = $2"),
+        sql.contains("dept\" = $2"),
         "second CTE should use $2 (regression: was $1 before fix), got: {sql}"
     );
     // The string `$1, $1` or `$1) AND ... $1` would indicate the collision.
@@ -417,12 +411,15 @@ fn test_pg_multi_cte_with_main_where_contiguous() {
 
     // Verify placeholder continuity: $1 (CTE1), $2 (CTE2), $3 (main WHERE).
     assert!(
-        sql.contains("salary > $1"),
+        sql.contains("\"salary\" > $1"),
         "CTE1 should use $1, got: {sql}"
     );
-    assert!(sql.contains("dept = $2"), "CTE2 should use $2, got: {sql}");
     assert!(
-        sql.contains("emp_id > $3"),
+        sql.contains("dept\" = $2"),
+        "CTE2 should use $2, got: {sql}"
+    );
+    assert!(
+        sql.contains("emp_id\" > $3"),
         "main WHERE should use $3 (continuity from CTEs), got: {sql}"
     );
 
@@ -464,11 +461,11 @@ fn test_pg_compound_where_cte_placeholder_count() {
 
     let sql = query.state().to_sql_with(&PgLikeGenerator);
     assert!(
-        sql.contains("salary > $1"),
+        sql.contains("\"salary\" > $1"),
         "compound CTE first param should be $1, got: {sql}"
     );
     assert!(
-        sql.contains("dept = $2"),
+        sql.contains("dept\" = $2"),
         "compound CTE second param should be $2, got: {sql}"
     );
     assert!(

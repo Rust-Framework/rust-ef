@@ -182,19 +182,26 @@ impl<T: IEntityType> ExecuteUpdateBuilder<T> {
             .updates
             .iter()
             .map(|(column, expr)| {
-                format!("{} = {}", column, expr.compile(gen, &mut param_idx, params))
+                format!(
+                    "{} = {}",
+                    gen.quote_identifier(column),
+                    expr.compile(gen, &mut param_idx, params)
+                )
             })
             .collect();
         let where_clause = match &self.state.where_expr {
             Some(expr) => compile_bool_expr_into(expr, gen, &mut param_idx, params),
             None => String::new(),
         };
+        // `UPDATE "user" SET "status" = ? ...`: the table and the SET targets
+        // are identifiers just like a FROM table and a projection column, so
+        // they go through the same quoting rule.
+        let table = gen.quote_identifier(&self.state.from);
         let sql = if where_clause.is_empty() {
-            format!("UPDATE {} SET {}", self.state.from, sets.join(", "))
+            format!("UPDATE {table} SET {}", sets.join(", "))
         } else {
             format!(
-                "UPDATE {} SET {} WHERE {}",
-                self.state.from,
+                "UPDATE {table} SET {} WHERE {}",
                 sets.join(", "),
                 where_clause
             )
@@ -237,20 +244,20 @@ mod tests {
         // SET expression cannot be re-associated by SQL precedence.
         let add_sub =
             ColumnExpr::column("a").add(ColumnExpr::column("b").sub(ColumnExpr::column("c")));
-        assert_eq!(compile(&add_sub).0, "(a + (b - c))");
+        assert_eq!(compile(&add_sub).0, "(\"a\" + (\"b\" - \"c\"))");
 
         let sub_add =
             ColumnExpr::column("a").sub(ColumnExpr::column("b").add(ColumnExpr::column("c")));
-        assert_eq!(compile(&sub_add).0, "(a - (b + c))");
+        assert_eq!(compile(&sub_add).0, "(\"a\" - (\"b\" + \"c\"))");
 
         let add_add =
             ColumnExpr::column("a").add(ColumnExpr::column("b").add(ColumnExpr::column("c")));
-        assert_eq!(compile(&add_add).0, "(a + (b + c))");
+        assert_eq!(compile(&add_add).0, "(\"a\" + (\"b\" + \"c\"))");
 
         let chained = ColumnExpr::column("a")
             .sub(ColumnExpr::column("b").add(ColumnExpr::column("c")))
             .sub(ColumnExpr::column("d"));
-        assert_eq!(compile(&chained).0, "((a - (b + c)) - d)");
+        assert_eq!(compile(&chained).0, "((\"a\" - (\"b\" + \"c\")) - \"d\")");
     }
 
     #[test]
@@ -259,7 +266,7 @@ mod tests {
             .add(ColumnExpr::value(1i64))
             .sub(ColumnExpr::value(2i64));
         let (sql, params) = compile(&expr);
-        assert_eq!(sql, "((a + ?) - ?)");
+        assert_eq!(sql, "((\"a\" + ?) - ?)");
         assert_eq!(params, vec![DbValue::I64(1), DbValue::I64(2)]);
     }
 }

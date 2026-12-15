@@ -201,7 +201,7 @@ impl SqlExpr {
         params: &mut Vec<DbValue>,
     ) -> String {
         match self {
-            SqlExpr::Column(column) => column.clone(),
+            SqlExpr::Column(column) => gen.quote_identifier(column),
             SqlExpr::Aggregate {
                 func,
                 column,
@@ -209,6 +209,12 @@ impl SqlExpr {
             } => match column {
                 Some(column) => {
                     let distinct_kw = if *distinct { "DISTINCT " } else { "" };
+                    // `*` is the one non-identifier an aggregate can take.
+                    let column = if column == "*" {
+                        column.clone()
+                    } else {
+                        gen.quote_identifier(column)
+                    };
                     format!("{}({}{})", func.sql_name(), distinct_kw, column)
                 }
                 // Column-less aggregates are always `COUNT(*)`; `COUNT(DISTINCT *)`
@@ -491,7 +497,7 @@ impl SelectItem {
         format!(
             "{} AS {}",
             self.expr.compile(gen, param_idx, params),
-            self.alias
+            gen.quote_identifier(&self.alias)
         )
     }
 
@@ -534,7 +540,7 @@ mod tests {
         let mut index = 1usize;
         let mut params = Vec::new();
         let sql = item.compile(&PortablePlaceholderGenerator, &mut index, &mut params);
-        assert_eq!(sql, "o.amount AS amount");
+        assert_eq!(sql, "\"o\".\"amount\" AS \"amount\"");
         assert_eq!(index, 1, "plain columns bind nothing");
         assert!(params.is_empty());
     }
@@ -543,15 +549,24 @@ mod tests {
     fn aggregate_aliases_use_the_function_prefix() {
         let gen = PortablePlaceholderGenerator;
         for (item, expected) in [
-            (SelectItem::sum("o.amount"), "SUM(o.amount) AS sum_amount"),
-            (SelectItem::avg("rating"), "AVG(rating) AS avg_rating"),
-            (SelectItem::min("price"), "MIN(price) AS min_price"),
-            (SelectItem::max("price"), "MAX(price) AS max_price"),
-            (SelectItem::count(), "COUNT(*) AS count"),
-            (SelectItem::count_column("b.id"), "COUNT(b.id) AS count_id"),
+            (
+                SelectItem::sum("o.amount"),
+                "SUM(\"o\".\"amount\") AS \"sum_amount\"",
+            ),
+            (
+                SelectItem::avg("rating"),
+                "AVG(\"rating\") AS \"avg_rating\"",
+            ),
+            (SelectItem::min("price"), "MIN(\"price\") AS \"min_price\""),
+            (SelectItem::max("price"), "MAX(\"price\") AS \"max_price\""),
+            (SelectItem::count(), "COUNT(*) AS \"count\""),
+            (
+                SelectItem::count_column("b.id"),
+                "COUNT(\"b\".\"id\") AS \"count_id\"",
+            ),
             (
                 SelectItem::count_distinct("b.id"),
-                "COUNT(DISTINCT b.id) AS count_id",
+                "COUNT(DISTINCT \"b\".\"id\") AS \"count_id\"",
             ),
         ] {
             let mut index = 1usize;
@@ -574,7 +589,7 @@ mod tests {
         let mut params = Vec::new();
         assert_eq!(
             item.compile(&PortablePlaceholderGenerator, &mut index, &mut params),
-            "? AS grant_scope"
+            "? AS \"grant_scope\""
         );
         assert_eq!(params, vec![DbValue::String("TENANT".into())]);
     }
@@ -594,7 +609,10 @@ mod tests {
         let mut index = 1usize;
         let mut params = Vec::new();
         let sql = item.compile(&PortablePlaceholderGenerator, &mut index, &mut params);
-        assert_eq!(sql, "CASE WHEN amount > ? THEN ? ELSE ? END AS size");
+        assert_eq!(
+            sql,
+            "CASE WHEN \"amount\" > ? THEN ? ELSE ? END AS \"size\""
+        );
         assert_eq!(
             params,
             vec![
@@ -610,7 +628,7 @@ mod tests {
     fn binary_expression_compiles_with_parentheses() {
         let expr = SqlExpr::column("amount").sub(SqlExpr::literal(5i64));
         let (sql, params) = compile(&expr);
-        assert_eq!(sql, "(amount - ?)");
+        assert_eq!(sql, "(\"amount\" - ?)");
         assert_eq!(params, vec![DbValue::I64(5)]);
         assert_eq!(expr.param_count(), 1);
     }
@@ -622,7 +640,7 @@ mod tests {
         let mut params = Vec::new();
         assert_eq!(
             item.compile(&PortablePlaceholderGenerator, &mut index, &mut params),
-            "SUM(amount) AS total"
+            "SUM(\"amount\") AS \"total\""
         );
     }
 
@@ -632,7 +650,7 @@ mod tests {
         // literals in the exact order their placeholders appear.
         let expr = SqlExpr::column("a").add(SqlExpr::literal(1i64).coalesce(2i64));
         let (sql, params) = compile(&expr);
-        assert_eq!(sql, "(a + COALESCE(?, ?))");
+        assert_eq!(sql, "(\"a\" + COALESCE(?, ?))");
         assert_eq!(params, vec![DbValue::I64(1), DbValue::I64(2)]);
     }
 }

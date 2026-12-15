@@ -235,7 +235,7 @@ fn postgres_generates_composite_indexes_and_constraints() {
     // Partial unique index uses WHERE on PostgreSQL.
     assert!(
         sql.contains(
-            "CREATE UNIQUE INDEX \"ux_invite_pending\" ON \"invites\" (\"tenant_id\", \"code\") WHERE status = 'PENDING'"
+            "CREATE UNIQUE INDEX \"ux_invite_pending\" ON \"invites\" (\"tenant_id\", \"code\") WHERE \"status\" = 'PENDING'"
         ),
         "missing partial index:\n{sql}"
     );
@@ -250,7 +250,7 @@ fn mysql_generates_functional_partial_index_and_table_options() {
     // MySQL has no partial indexes: filtered UNIQUE is emulated functionally.
     assert!(
         sql.contains(
-            "CREATE UNIQUE INDEX `ux_invite_pending` ON `invites` ((CASE WHEN status = 'PENDING' THEN `tenant_id` END), (CASE WHEN status = 'PENDING' THEN `code` END))"
+            "CREATE UNIQUE INDEX `ux_invite_pending` ON `invites` ((CASE WHEN `status` = 'PENDING' THEN `tenant_id` END), (CASE WHEN `status` = 'PENDING' THEN `code` END))"
         ),
         "missing functional partial index:\n{sql}"
     );
@@ -323,7 +323,7 @@ fn generate_from_snapshot_preserves_rendered_filters() {
         migration.up_sql
     );
     assert!(
-        migration.up_sql.contains("WHERE status = 'PENDING'"),
+        migration.up_sql.contains("WHERE \"status\" = 'PENDING'"),
         "snapshot-based generation lost the rendered predicate:\n{}",
         migration.up_sql
     );
@@ -374,7 +374,7 @@ fn snapshot_json_roundtrips_constraints() {
         .expect("invites in snapshot");
     assert_eq!(
         invites.indexes[0].filter.as_deref(),
-        Some("status = 'PENDING'")
+        Some("`status` = 'PENDING'")
     );
 
     let _ = std::fs::remove_dir_all(&dir);

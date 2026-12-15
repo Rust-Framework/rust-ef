@@ -80,7 +80,7 @@ async fn set_column_expr_builds_arithmetic_set() {
         .to_sql();
 
     assert_eq!(
-        sql, "UPDATE eu_counters SET views = (views + ?) WHERE id = ?",
+        sql, "UPDATE \"eu_counters\" SET \"views\" = (\"views\" + ?) WHERE \"id\" = ?",
         "SET expression SQL shape"
     );
 }
@@ -101,8 +101,8 @@ async fn increment_and_decrement_build_arithmetic_set() {
 
     assert_eq!(
         update.to_sql(),
-        "UPDATE eu_counters SET status = ?, version = (version + ?), stock = (stock - ?) \
-         WHERE version = ?"
+        "UPDATE \"eu_counters\" SET \"status\" = ?, \"version\" = (\"version\" + ?), \"stock\" = \
+        (\"stock\" - ?) WHERE \"version\" = ?"
     );
     // SET parameters first (assignment order), then WHERE parameters.
     assert_eq!(
@@ -139,8 +139,8 @@ async fn expression_params_precede_where_params() {
     let sql = update.to_sql();
     assert_eq!(
         sql,
-        "UPDATE eu_counters SET views = (? + views), stock = (stock - ?) \
-         WHERE (id = ?) AND (version = ?)"
+        "UPDATE \"eu_counters\" SET \"views\" = (? + \"views\"), \"stock\" = (\"stock\" - ?) \
+        WHERE (\"id\" = ?) AND (\"version\" = ?)"
     );
     assert_eq!(sql.matches('?').count(), 4);
     assert_eq!(
@@ -172,7 +172,7 @@ async fn nested_subtraction_is_parenthesized_and_params_stay_ordered() {
 
     assert_eq!(
         update.to_sql(),
-        "UPDATE eu_counters SET stock = (stock - (reserved + ?))"
+        "UPDATE \"eu_counters\" SET \"stock\" = (\"stock\" - (\"reserved\" + ?))"
     );
     assert_eq!(update.params().expect("params"), vec![DbValue::from(1_i64)]);
 }
@@ -192,7 +192,7 @@ async fn set_column_still_binds_a_single_value_per_assignment() {
 
     assert_eq!(
         update.to_sql(),
-        "UPDATE eu_counters SET status = ?, views = ? WHERE id = ?"
+        "UPDATE \"eu_counters\" SET \"status\" = ?, \"views\" = ? WHERE \"id\" = ?"
     );
     assert_eq!(
         update.params().expect("params"),

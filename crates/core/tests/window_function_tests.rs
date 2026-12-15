@@ -279,7 +279,7 @@ async fn test_cte_with_parameters() {
         .query()
         .with_cte_internal(
             "high_earners",
-            "SELECT * FROM win_employees WHERE salary > ?",
+            "SELECT * FROM \"win_employees\" WHERE \"salary\" > ?",
             vec![DbValue::I64(85_000)],
             &[],
         )
@@ -305,7 +305,7 @@ async fn test_cte_sql_generation() {
         .query()
         .with_cte_internal(
             "high_earners",
-            "SELECT * FROM win_employees WHERE salary > ?",
+            "SELECT * FROM \"win_employees\" WHERE \"salary\" > ?",
             vec![DbValue::I64(85_000)],
             &[],
         )
@@ -317,7 +317,7 @@ async fn test_cte_sql_generation() {
         "expected WITH prefix in SQL, got: {sql}"
     );
     assert!(
-        sql.contains("SELECT * FROM win_employees WHERE salary > ?"),
+        sql.contains("SELECT * FROM \"win_employees\" WHERE \"salary\" > ?"),
         "expected CTE body in SQL, got: {sql}"
     );
     assert!(
@@ -335,7 +335,7 @@ async fn test_cte_with_explicit_columns() {
         .query()
         .with_cte_internal(
             "ranked",
-            "SELECT emp_id, name FROM win_employees",
+            "SELECT \"emp_id\", \"name\" FROM \"win_employees\"",
             vec![],
             &["emp_id", "name"],
         )

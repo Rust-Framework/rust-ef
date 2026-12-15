@@ -16,7 +16,7 @@ mod tests {
     fn test_query_state_to_sql_basic() {
         let state = QueryState::new("blogs");
         let sql = state.to_sql();
-        assert_eq!(sql, "SELECT * FROM blogs");
+        assert_eq!(sql, "SELECT * FROM \"blogs\"");
     }
 
     #[test]

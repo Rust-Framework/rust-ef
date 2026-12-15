@@ -484,15 +484,10 @@ impl QueryState {
         let mut sql = String::with_capacity(256);
         sql.push_str(&select);
         sql.push_str(" FROM ");
-        // `from` is a CTE reference exactly when it names a CTE declared in
-        // this state. Deriving that from the CTE list (instead of a separate
-        // flag) keeps the quoted `WITH` name and its `FROM` reference in sync
-        // even when a caller assigns `from` directly.
-        if self.ctes.iter().any(|cte| cte.name == self.from) {
-            sql.push_str(&gen.quote_identifier(&self.from));
-        } else {
-            sql.push_str(&self.from);
-        }
+        // `from` is either the root entity's table or a declared CTE name. Both
+        // are identifiers and are quoted the same way, so there is no branch to
+        // keep in sync: a quoted CTE reference matches its quoted `WITH` name.
+        sql.push_str(&gen.quote_identifier(&self.from));
 
         for join in &self.joins {
             sql.push(' ');
@@ -511,7 +506,12 @@ impl QueryState {
 
         if !self.group_bys.is_empty() {
             sql.push_str(" GROUP BY ");
-            sql.push_str(&self.group_bys.join(", "));
+            let columns: Vec<String> = self
+                .group_bys
+                .iter()
+                .map(|column| gen.quote_identifier(column))
+                .collect();
+            sql.push_str(&columns.join(", "));
         }
 
         if !self.havings.is_empty() {
@@ -556,7 +556,8 @@ impl QueryState {
         }
 
         if !self.orderings.is_empty() {
-            let orderings: Vec<String> = self.orderings.iter().map(|o| o.to_sql()).collect();
+            let orderings: Vec<String> =
+                self.orderings.iter().map(|o| o.to_sql_with(gen)).collect();
             sql.push_str(" ORDER BY ");
             sql.push_str(&orderings.join(", "));
         }
@@ -653,7 +654,12 @@ impl QueryState {
             SelectList::Count => "SELECT COUNT(*)".to_string(),
             SelectList::Exists => "SELECT 1".to_string(),
             SelectList::Aggregate { func, column } => {
-                let column = column.as_deref().unwrap_or("*");
+                // A column-less aggregate is `COUNT(*)`; `*` is the one
+                // non-identifier this position can hold.
+                let column = match column.as_deref() {
+                    None | Some("*") => "*".to_string(),
+                    Some(column) => gen.quote_identifier(column),
+                };
                 if self.distinct {
                     format!("SELECT {}(DISTINCT {})", func, column)
                 } else {
@@ -671,7 +677,10 @@ impl QueryState {
                 format!("SELECT {}{}", distinct_kw, parts.join(", "))
             }
             SelectList::Columns(columns) => {
-                let mut parts = columns.clone();
+                let mut parts: Vec<String> = columns
+                    .iter()
+                    .map(|column| gen.quote_identifier(column))
+                    .collect();
                 for window in &self.windows {
                     parts.push(window.to_sql(gen));
                 }

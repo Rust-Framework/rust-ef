@@ -20,7 +20,12 @@ impl<T: IEntityType> QueryBuilder<T> {
     ///
     /// Runtime entry point for report queries and for the `linq!(group_by ...)`
     /// clause.
+    ///
+    /// Every entry is an identifier (the same contract as `SelectItem::column`
+    /// and `order_by_raw`), so it is quoted on emission; an expression belongs
+    /// in a projection or in raw SQL, not here.
     pub fn group_by(mut self, columns: &[&str]) -> Self {
+        super::super::expr::debug_assert_identifier_columns(columns, "GROUP BY column");
         self.state.group_bys = columns.iter().map(|s| s.to_string()).collect();
         self
     }
@@ -383,6 +388,12 @@ impl<T: IEntityType> QueryBuilder<T> {
             !columns.is_empty(),
             "select needs at least one column (an empty list would fall back to SELECT *)"
         );
+        // The list is a projection of *identifiers*; expressions and aggregates
+        // belong in `select_items` (`SelectItem::count_all`, `SelectItem::sum`).
+        // Before 2.11 an expression pasted here was interpolated verbatim, which
+        // `SELECT "COUNT(*)"` no longer reproduces: SQLite reads it as a string
+        // literal, PostgreSQL as a missing column.
+        super::super::expr::debug_assert_identifier_columns(columns, "select");
         let mut state = self.state.clone();
         state.set_projected_columns(columns.iter().map(|column| column.to_string()).collect());
         SelectQueryBuilder {

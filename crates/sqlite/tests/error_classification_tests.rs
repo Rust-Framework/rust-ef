@@ -21,7 +21,7 @@ async fn undifferentiated_sqlite_error_keeps_the_query_category() {
     let mut conn = provider.get_connection().await.expect("connection");
 
     let err = conn
-        .query("SELECT * FROM missing_table", &[])
+        .query("SELECT * FROM \"missing_table\"", &[])
         .await
         .expect_err("a missing table must fail at prepare time");
 

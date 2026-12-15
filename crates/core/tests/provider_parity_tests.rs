@@ -381,7 +381,7 @@ async fn mysql_introspection_matches_the_migrated_model() {
         .expect("introspect MySQL schema");
     assert_model_schema(&tables, MigrationDialect::MySql);
     assert_no_runtime_drift(&engine, &metas, &tables, MigrationDialect::MySql).await;
-    assert_structured_driver_error(ctx.provider(), "DELETE FROM __ef_missing_2_5__").await;
+    assert_structured_driver_error(ctx.provider(), "DELETE FROM \"__ef_missing_2_5__\"").await;
 
     let products = tables
         .iter()
@@ -423,7 +423,7 @@ async fn postgres_introspection_matches_the_migrated_model() {
         .expect("introspect PostgreSQL schema");
     assert_model_schema(&tables, MigrationDialect::Postgres);
     assert_no_runtime_drift(&engine, &metas, &tables, MigrationDialect::Postgres).await;
-    assert_structured_driver_error(ctx.provider(), "DELETE FROM __ef_missing_2_5__").await;
+    assert_structured_driver_error(ctx.provider(), "DELETE FROM \"__ef_missing_2_5__\"").await;
 
     let products = tables
         .iter()

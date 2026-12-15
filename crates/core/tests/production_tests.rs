@@ -209,7 +209,7 @@ mod production_tests {
         // Simulate another writer bumping row_version in the database
         let mut conn = _provider.get_connection().await.unwrap();
         conn.execute(
-            "UPDATE versioned_items SET row_version = 99 WHERE id = 1",
+            "UPDATE \"versioned_items\" SET \"row_version\" = 99 WHERE \"id\" = 1",
             &[],
         )
         .await

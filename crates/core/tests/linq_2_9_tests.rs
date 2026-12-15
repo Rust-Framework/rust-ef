@@ -386,7 +386,7 @@ fn a_plain_column_select_keeps_the_2_6_sql_shape() {
     // 2.6 emitted `SELECT id, name` (no `AS` aliases); the typed projection
     // path must only be used when a select contains aggregate items.
     let sql = linq!(ctx.set::<LqItem>(); select (i.id, i.name)).to_sql();
-    assert_eq!(sql, "SELECT id, name FROM lq_items");
+    assert_eq!(sql, "SELECT \"id\", \"name\" FROM \"lq_items\"");
 
     // An aggregate item switches to the typed projection list, which carries
     // deterministic aliases.
@@ -396,6 +396,6 @@ fn a_plain_column_select_keeps_the_2_6_sql_shape() {
         .to_sql();
     assert_eq!(
         sql,
-        "SELECT category AS category, SUM(amount) AS sum_amount FROM lq_items GROUP BY category"
+        "SELECT \"category\" AS \"category\", SUM(\"amount\") AS \"sum_amount\" FROM \"lq_items\" GROUP BY \"category\""
     );
 }

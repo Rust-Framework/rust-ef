@@ -324,9 +324,17 @@ impl super::DbContext {
                                 child_saver.get_pk_at(child_set.as_ref(), child_idx)
                             };
                             if let Some(child_pk) = child_pk {
+                                // Hand-built statement: identifiers go through
+                                // the provider's quoting rule and placeholders
+                                // through its numbering (PG needs `$n`).
+                                let gen = self.provider.sql_generator();
                                 let sql = format!(
-                                    "UPDATE {} SET {} = ? WHERE {} = ?",
-                                    child_meta.table_name, fk_col, pk_col
+                                    "UPDATE {} SET {} = {} WHERE {} = {}",
+                                    gen.quote_identifier(&child_meta.table_name),
+                                    gen.quote_identifier(fk_col),
+                                    gen.parameter_placeholder(1),
+                                    gen.quote_identifier(pk_col),
+                                    gen.parameter_placeholder(2)
                                 );
                                 self_ref_updates.push((sql, pk, child_pk));
                             }
@@ -390,7 +398,13 @@ impl super::DbContext {
             }
 
             if !child_pks.is_empty() {
-                let sql = cascade::m2m_insert_sql(table, parent_col, child_col, child_pks.len());
+                let sql = cascade::m2m_insert_sql(
+                    self.provider.sql_generator(),
+                    table,
+                    parent_col,
+                    child_col,
+                    child_pks.len(),
+                );
                 let mut params: Vec<DbValue> = Vec::with_capacity(child_pks.len() * 2);
                 for child_pk in &child_pks {
                     params.push(DbValue::from(parent_pk));
@@ -504,9 +518,13 @@ impl super::DbContext {
             if directive.action != CascadeDeleteAction::SetNull {
                 continue;
             }
+            let gen = self.provider.sql_generator();
             let sql = format!(
-                "UPDATE {} SET {} = NULL WHERE {} = ?",
-                directive.table, directive.fk_column, directive.fk_column
+                "UPDATE {} SET {} = NULL WHERE {} = {}",
+                gen.quote_identifier(&directive.table),
+                gen.quote_identifier(&directive.fk_column),
+                gen.quote_identifier(&directive.fk_column),
+                gen.parameter_placeholder(1)
             );
             let params = vec![DbValue::from(directive.principal_pk)];
             if let Err(e) = txn.conn().execute(&sql, &params).await {
@@ -568,9 +586,12 @@ impl super::DbContext {
             if directive.action != CascadeDeleteAction::Delete {
                 continue;
             }
+            let gen = self.provider.sql_generator();
             let sql = format!(
-                "DELETE FROM {} WHERE {} = ?",
-                directive.table, directive.fk_column
+                "DELETE FROM {} WHERE {} = {}",
+                gen.quote_identifier(&directive.table),
+                gen.quote_identifier(&directive.fk_column),
+                gen.parameter_placeholder(1)
             );
             let params = vec![DbValue::from(directive.principal_pk)];
             if let Err(e) = txn.conn().execute(&sql, &params).await {

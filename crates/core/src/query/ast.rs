@@ -4,7 +4,7 @@
 //! grouping, having, includes, joins, and supporting types used across
 //! the query builder and SQL compiler.
 
-use crate::provider::{DbValue, ISqlGenerator};
+use crate::provider::{DbValue, ISqlGenerator, QuoteStyle};
 
 use super::expr::SqlExpr;
 use super::having_expr::{AggKind, CompareOp};
@@ -75,20 +75,34 @@ impl FilterCondition {
     }
 
     /// Convert to a SQL WHERE fragment using dialect-specific placeholders.
+    ///
+    /// The column is quoted with ANSI rules. Dialect-aware callers go through
+    /// the boolean compiler, which uses the provider's [`QuoteStyle`]; this
+    /// entry point stays for text-only diagnostics and DDL-free reporting.
     pub fn to_sql(&self, placeholders: &[String]) -> String {
+        self.to_sql_with(QuoteStyle::ANSI, placeholders)
+    }
+
+    /// Renders this condition, quoting its column with `quoting`.
+    ///
+    /// The column is always quoted: a filter on a column named `order` or
+    /// `group` must survive, and "quote only when necessary" needs a
+    /// per-dialect reserved-word table.
+    pub(crate) fn to_sql_with(&self, quoting: QuoteStyle, placeholders: &[String]) -> String {
+        let column = quoting.quote(&self.column);
         match self.operator.as_str() {
-            "IS NULL" => format!("{} IS NULL", self.column),
-            "IS NOT NULL" => format!("{} IS NOT NULL", self.column),
+            "IS NULL" => format!("{column} IS NULL"),
+            "IS NOT NULL" => format!("{column} IS NOT NULL"),
             // `col IN ()` is not valid SQL; an empty candidate set matches no
             // row, which is what `1 = 0` says.
             "IN" if placeholders.is_empty() => "1 = 0".to_string(),
-            "IN" => format!("{} IN ({})", self.column, placeholders.join(", ")),
+            "IN" => format!("{column} IN ({})", placeholders.join(", ")),
             "BETWEEN" if placeholders.len() >= 2 => format!(
-                "{} BETWEEN {} AND {}",
-                self.column, placeholders[0], placeholders[1]
+                "{column} BETWEEN {} AND {}",
+                placeholders[0], placeholders[1]
             ),
-            op if self.param_count == 0 => format!("{} {}", self.column, op),
-            op => format!("{} {} {}", self.column, op, placeholders[0]),
+            op if self.param_count == 0 => format!("{column} {op}"),
+            op => format!("{column} {op} {}", placeholders[0]),
         }
     }
 
@@ -112,7 +126,7 @@ impl FilterCondition {
             .collect();
         *param_idx += self.param_count;
         params.extend(self.values.iter().cloned());
-        self.to_sql(&placeholders)
+        self.to_sql_with(gen.quote_style(), &placeholders)
     }
 
     pub fn column(&self) -> &str {
@@ -401,12 +415,21 @@ impl OrderBy {
         }
     }
 
+    /// Renders the ordering with ANSI quoting (portable text path).
     pub fn to_sql(&self) -> String {
+        self.to_sql_with(&super::compile::PortablePlaceholderGenerator)
+    }
+
+    /// Renders the ordering, quoting the column with the provider's rules.
+    ///
+    /// `order_by_raw` takes an identifier (it is the unchecked *column*
+    /// lookup, not a raw SQL fragment), so it is quoted like any other column.
+    pub(crate) fn to_sql_with(&self, gen: &dyn ISqlGenerator) -> String {
         let dir = match self.direction {
             OrderDirection::Ascending => "ASC",
             OrderDirection::Descending => "DESC",
         };
-        format!("{} {}", self.column, dir)
+        format!("{} {}", gen.quote_identifier(&self.column), dir)
     }
 }
 
@@ -493,10 +516,6 @@ pub struct JoinSpec {
     pub table: String,
     /// Equality keys of the `ON` clause (empty for `CROSS JOIN`).
     pub keys: Vec<JoinKey>,
-    /// `true` when the left table of `keys` is a declared CTE name. The
-    /// dialect-aware renderer then quotes it exactly like the `WITH`
-    /// declaration; plain table constants stay unquoted.
-    pub(crate) left_table_is_cte: bool,
 }
 
 impl JoinSpec {
@@ -510,41 +529,41 @@ impl JoinSpec {
             kind,
             table: table.into(),
             keys,
-            left_table_is_cte: false,
         }
     }
 }
 
 impl JoinSpec {
-    /// Renders the join without quoting (compatibility helper).
+    /// Renders the join with ANSI quoting (portable text path).
     pub fn to_sql(&self) -> String {
-        self.render(None)
+        self.to_sql_with(&super::compile::PortablePlaceholderGenerator)
     }
 
-    /// Renders the join, quoting a CTE left table with the provider's rules.
+    /// Renders the join, quoting the joined table and both sides of every
+    /// `ON` key.
+    ///
+    /// 2.11 dropped the `left_table_is_cte` flag: once every identifier is
+    /// quoted, a CTE reference and a base-table reference render identically,
+    /// so there is no second behaviour to keep in sync.
     pub(crate) fn to_sql_with(&self, gen: &dyn ISqlGenerator) -> String {
-        self.render(Some(gen))
-    }
-
-    fn render(&self, gen: Option<&dyn ISqlGenerator>) -> String {
+        let table = gen.quote_identifier(&self.table);
         let join_kw = match self.kind {
             JoinKind::Inner => "INNER",
             JoinKind::Left => "LEFT",
             JoinKind::Right => "RIGHT",
             JoinKind::Full => "FULL",
-            JoinKind::Cross => return format!("CROSS JOIN {}", self.table),
+            JoinKind::Cross => return format!("CROSS JOIN {table}"),
         };
         let on_clause = self
             .keys
             .iter()
             .map(|key| {
-                let left = match (gen, self.left_table_is_cte) {
-                    (Some(gen), true) => gen.quote_identifier(&key.left_table),
-                    _ => key.left_table.clone(),
-                };
                 format!(
                     "{}.{} = {}.{}",
-                    left, key.left_column, self.table, key.right_column
+                    gen.quote_identifier(&key.left_table),
+                    gen.quote_identifier(&key.left_column),
+                    table,
+                    gen.quote_identifier(&key.right_column)
                 )
             })
             .collect::<Vec<_>>()
@@ -556,7 +575,7 @@ impl JoinSpec {
         } else {
             on_clause
         };
-        format!("{} JOIN {} ON {}", join_kw, self.table, on_clause)
+        format!("{join_kw} JOIN {table} ON {on_clause}")
     }
 }
 

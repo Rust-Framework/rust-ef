@@ -158,10 +158,10 @@ fn test_pg_full_query_where_having_pagination() {
     state.limit = Some(5);
 
     let sql = state.to_sql_with(&PgLikeGenerator);
-    assert!(sql.contains("WHERE category = $1"), "WHERE: {sql}");
-    assert!(sql.contains("GROUP BY category"), "GROUP BY: {sql}");
+    assert!(sql.contains("WHERE \"category\" = $1"), "WHERE: {sql}");
+    assert!(sql.contains("GROUP BY \"category"), "GROUP BY: {sql}");
     assert!(
-        sql.contains("HAVING COUNT(id) > $2"),
+        sql.contains("HAVING COUNT(\"id\") > $2"),
         "HAVING should continue at $2: {sql}"
     );
     assert!(
@@ -191,8 +191,8 @@ fn test_mysql_full_query_where_having_pagination() {
     state.limit = Some(5);
 
     let sql = state.to_sql_with(&MySqlLikeGenerator);
-    assert!(sql.contains("WHERE category = ?"), "WHERE: {sql}");
-    assert!(sql.contains("HAVING COUNT(id) > ?"), "HAVING: {sql}");
+    assert!(sql.contains("WHERE `category` = ?"), "WHERE: {sql}");
+    assert!(sql.contains("HAVING COUNT(`id`) > ?"), "HAVING: {sql}");
     assert!(
         sql.contains("LIMIT 5 OFFSET 10"),
         "MySQL pagination should be LIMIT then OFFSET: {sql}"

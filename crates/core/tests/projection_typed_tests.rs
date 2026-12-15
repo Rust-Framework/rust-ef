@@ -5,6 +5,7 @@
 
 use rust_ef::db_context::{DbContext, DbContextOptionsBuilder};
 use rust_ef::prelude::*;
+use rust_ef::query::SelectItem;
 use rust_ef_sqlite::DbContextOptionsBuilderExt as _;
 
 #[derive(Debug, Clone, EntityType)]
@@ -174,7 +175,9 @@ async fn test_typed_projection_with_aggregate() {
     let rows: Vec<i64> = ctx
         .set::<ProjItem>()
         .query()
-        .select_columns(&["COUNT(*)"])
+        // `COUNT(*)` is an expression, so it belongs in `select_items`; the
+        // plain-column list only accepts identifiers (2.11 quotes them).
+        .select_items(&[SelectItem::count()])
         .to_list_typed_1::<i64>()
         .await
         .unwrap();

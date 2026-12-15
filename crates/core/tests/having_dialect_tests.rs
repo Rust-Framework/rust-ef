@@ -25,7 +25,7 @@ fn test_pg_having_uses_dollar_n_placeholder() {
 
     let sql = state.to_sql_with(&PgLikeGenerator);
     assert!(
-        sql.contains("HAVING COUNT(blog_id) > $1"),
+        sql.contains("HAVING COUNT(\"blog_id\") > $1"),
         "PG HAVING should use $1 placeholder, got: {sql}"
     );
     assert!(
@@ -47,7 +47,7 @@ fn test_sqlite_having_uses_question_mark_placeholder() {
 
     let sql = state.to_sql_with(&SqliteLikeGenerator);
     assert!(
-        sql.contains("HAVING COUNT(blog_id) > ?"),
+        sql.contains("HAVING COUNT(\"blog_id\") > ?"),
         "SQLite HAVING should use ? placeholder, got: {sql}"
     );
 }
@@ -65,7 +65,7 @@ fn test_mysql_having_uses_question_mark_placeholder() {
 
     let sql = state.to_sql_with(&MySqlLikeGenerator);
     assert!(
-        sql.contains("HAVING COUNT(blog_id) > ?"),
+        sql.contains("HAVING COUNT(`blog_id`) > ?"),
         "MySQL HAVING should use ? placeholder, got: {sql}"
     );
 }
@@ -94,11 +94,11 @@ fn test_pg_having_index_continues_from_where() {
 
     let sql = state.to_sql_with(&PgLikeGenerator);
     assert!(
-        sql.contains("WHERE category = $1"),
+        sql.contains("WHERE \"category\" = $1"),
         "WHERE should use $1, got: {sql}"
     );
     assert!(
-        sql.contains("HAVING COUNT(blog_id) > $2"),
+        sql.contains("HAVING COUNT(\"blog_id\") > $2"),
         "HAVING should continue at $2 after WHERE $1, got: {sql}"
     );
 }
@@ -127,7 +127,7 @@ fn test_pg_having_index_continues_through_and_combination() {
 
     let sql = state.to_sql_with(&PgLikeGenerator);
     assert!(
-        sql.contains("HAVING (COUNT(blog_id) > $1) AND (SUM(views) > $2)"),
+        sql.contains("HAVING (COUNT(\"blog_id\") > $1) AND (SUM(\"views\") > $2)"),
         "HAVING AND should use $1 and $2, got: {sql}"
     );
 }
@@ -160,11 +160,11 @@ fn test_pg_having_index_continues_through_or_with_where() {
 
     let sql = state.to_sql_with(&PgLikeGenerator);
     assert!(
-        sql.contains("WHERE category = $1"),
+        sql.contains("WHERE \"category\" = $1"),
         "WHERE should use $1, got: {sql}"
     );
     assert!(
-        sql.contains("HAVING (COUNT(blog_id) > $2) OR (SUM(views) > $3)"),
+        sql.contains("HAVING (COUNT(\"blog_id\") > $2) OR (SUM(\"views\") > $3)"),
         "HAVING OR should continue at $2 and $3, got: {sql}"
     );
 }
@@ -184,7 +184,7 @@ fn test_pg_having_not_preserves_index() {
 
     let sql = state.to_sql_with(&PgLikeGenerator);
     assert!(
-        sql.contains("HAVING NOT (COUNT(blog_id) > $1)"),
+        sql.contains("HAVING NOT (COUNT(\"blog_id\") > $1)"),
         "HAVING NOT should use $1, got: {sql}"
     );
 }
@@ -204,7 +204,7 @@ fn test_pg_having_compare_agg_emits_no_placeholder() {
 
     let sql = state.to_sql_with(&PgLikeGenerator);
     assert!(
-        sql.contains("HAVING SUM(views) > COUNT(blog_id)"),
+        sql.contains("HAVING SUM(\"views\") > COUNT(\"blog_id\")"),
         "HAVING CompareAgg should emit no placeholder, got: {sql}"
     );
     assert!(
@@ -233,7 +233,7 @@ fn test_pg_having_multiple_clauses_join_with_and() {
 
     let sql = state.to_sql_with(&PgLikeGenerator);
     assert!(
-        sql.contains("HAVING (COUNT(blog_id) > $1) AND (SUM(views) > $2)"),
+        sql.contains("HAVING (COUNT(\"blog_id\") > $1) AND (SUM(\"views\") > $2)"),
         "Multiple HAVING clauses should join with AND and continue indices, got: {sql}"
     );
 }

@@ -86,7 +86,7 @@ async fn add_column_upgrade_is_generated_and_applied() {
 
     // Existing rows get the default; the new nullable column is NULL.
     let rows = conn
-        .query("SELECT stock, note FROM widgets", &[])
+        .query("SELECT \"stock\", \"note\" FROM \"widgets\"", &[])
         .await
         .unwrap();
     assert_eq!(rows.len(), 1);
@@ -96,7 +96,7 @@ async fn add_column_upgrade_is_generated_and_applied() {
     // Re-applying is a no-op (history guard).
     engine.apply(&*provider, &upgrade).await.unwrap();
     let rows = conn
-        .query("SELECT COUNT(*) FROM widgets", &[])
+        .query("SELECT COUNT(*) FROM \"widgets\"", &[])
         .await
         .unwrap();
     assert_eq!(rows[0][0], DbValue::I64(1));

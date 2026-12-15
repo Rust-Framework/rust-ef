@@ -45,7 +45,7 @@ async fn sql_query_maps_rows_to_entities() {
     // Raw SQL: SELECT by name parameter.
     let rows: Vec<TestItem> = ctx
         .sql_query(
-            "SELECT id, name, value FROM test_items WHERE name = ?",
+            "SELECT \"id\", \"name\", \"value\" FROM \"test_items\" WHERE \"name\" = ?",
             &[DbValue::String("Bravo".into())],
         )
         .await
@@ -71,7 +71,7 @@ async fn sql_query_returns_empty_on_no_match() {
 
     let rows: Vec<TestItem> = ctx
         .sql_query(
-            "SELECT id, name, value FROM test_items WHERE name = ?",
+            "SELECT \"id\", \"name\", \"value\" FROM \"test_items\" WHERE \"name\" = ?",
             &[DbValue::String("NonExistent".into())],
         )
         .await

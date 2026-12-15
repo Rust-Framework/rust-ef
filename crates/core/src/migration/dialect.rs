@@ -1,6 +1,7 @@
 //! SQL dialect enumeration and type mapping for migration DDL generation.
 
 use super::types::SnapshotColumn;
+use crate::provider::QuoteStyle;
 
 /// Specifies the database SQL dialect for migration generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,10 +16,19 @@ impl MigrationDialect {
     ///
     /// Dotted identifiers are treated as `schema.table` and each part is quoted
     /// separately (e.g. `"audit"."logs"` / `` `audit`.`logs` ``).
+    ///
+    /// The algorithm is [`QuoteStyle`]'s — the same one the runtime
+    /// `ISqlGenerator` uses — so a generated `CREATE TABLE "user"` and the
+    /// runtime `SELECT ... FROM "user"` can never disagree about escaping.
     pub fn quote(&self, ident: &str) -> String {
+        self.quote_style().quote(ident)
+    }
+
+    /// The delimiter pair this dialect quotes with.
+    pub fn quote_style(&self) -> QuoteStyle {
         match self {
-            MigrationDialect::Postgres | MigrationDialect::Sqlite => quote_qualified(ident, '"'),
-            MigrationDialect::MySql => quote_qualified(ident, '`'),
+            MigrationDialect::Postgres | MigrationDialect::Sqlite => QuoteStyle::ANSI,
+            MigrationDialect::MySql => QuoteStyle::MYSQL,
         }
     }
 
@@ -180,15 +190,6 @@ fn mysql_text_type(col: &SnapshotColumn) -> String {
         Some(length) => format!("VARCHAR({length})"),
         None => "TEXT".to_string(),
     }
-}
-
-/// Quotes a possibly dotted identifier (`schema.table`) part by part.
-pub(crate) fn quote_qualified(ident: &str, quote: char) -> String {
-    ident
-        .split('.')
-        .map(|part| format!("{quote}{part}{quote}"))
-        .collect::<Vec<_>>()
-        .join(".")
 }
 
 /// Returns the inner type name for `Option<T>`, or the input unchanged.

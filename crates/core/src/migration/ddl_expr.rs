@@ -60,7 +60,7 @@ fn render_filter_condition(f: &FilterCondition, dialect: MigrationDialect) -> St
          `FilterCondition::new`"
     );
     let placeholders: Vec<String> = f.values().iter().map(|v| sql_literal(v, dialect)).collect();
-    f.to_sql(&placeholders)
+    f.to_sql_with(dialect.quote_style(), &placeholders)
 }
 
 /// Renders a parameter value as a SQL literal for `dialect`.
@@ -199,7 +199,7 @@ mod tests {
         ));
         assert_eq!(
             render_filter(&expr, MigrationDialect::Postgres),
-            "(a = 1) AND ((b = 2) OR (c = 3))"
+            "(\"a\" = 1) AND ((\"b\" = 2) OR (\"c\" = 3))"
         );
     }
 

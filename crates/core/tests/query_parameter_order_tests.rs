@@ -68,7 +68,7 @@ async fn having_added_before_the_filter_keeps_sql_parameter_order() {
     let params = query.state().all_params();
     assert_eq!(
         sql,
-        "SELECT * FROM po_sales WHERE amount > ? HAVING COUNT(id) > ?"
+        "SELECT * FROM \"po_sales\" WHERE \"amount\" > ? HAVING COUNT(\"id\") > ?"
     );
     assert_eq!(params, vec![DbValue::I32(10), DbValue::I64(1)]);
 
@@ -76,7 +76,7 @@ async fn having_added_before_the_filter_keeps_sql_parameter_order() {
     let pg_sql = query.state().to_sql_with(&PgLikeGenerator);
     assert_eq!(
         pg_sql,
-        "SELECT * FROM po_sales WHERE amount > $1 HAVING COUNT(id) > $2"
+        "SELECT * FROM \"po_sales\" WHERE \"amount\" > $1 HAVING COUNT(\"id\") > $2"
     );
 }
 
@@ -106,8 +106,8 @@ async fn cte_plus_projection_parameters_follow_sql_text_order() {
     let sql = state.to_sql_with(&PgLikeGenerator);
     assert_eq!(
         sql,
-        "WITH \"rich\" AS (SELECT * FROM \"po_sales\" WHERE amount > $1) \
-         SELECT $2 AS grant_scope, id AS id FROM \"rich\" WHERE amount < $3"
+        "WITH \"rich\" AS (SELECT * FROM \"po_sales\" WHERE \"amount\" > $1) SELECT $2 AS \
+        \"grant_scope\", \"id\" AS \"id\" FROM \"rich\" WHERE \"amount\" < $3"
     );
     assert_eq!(
         state.all_params(),
@@ -161,7 +161,7 @@ async fn expression_updates_bind_set_values_before_the_where_clause() {
 
     assert_eq!(
         update.to_sql(),
-        "UPDATE po_sales SET amount = ?, amount = (amount + ?) WHERE id = ?"
+        "UPDATE \"po_sales\" SET \"amount\" = ?, \"amount\" = (\"amount\" + ?) WHERE \"id\" = ?"
     );
     assert_eq!(
         update.params().expect("params"),
@@ -191,11 +191,13 @@ async fn a_projection_compiles_its_params_in_sql_order() {
     let sql = query.to_sql();
     let params = query.state().all_params();
     assert!(
-        sql.starts_with("WITH \"rich\" AS (SELECT * FROM \"po_sales\" WHERE amount > ?)"),
+        sql.starts_with("WITH \"rich\" AS (SELECT * FROM \"po_sales\" WHERE \"amount\" > ?)"),
         "unexpected SQL: {sql}"
     );
     assert!(
-        sql.contains("SELECT ? AS grant_scope, id AS id FROM \"rich\" WHERE amount < ?"),
+        sql.contains(
+            "SELECT ? AS \"grant_scope\", \"id\" AS \"id\" FROM \"rich\" WHERE \"amount\" < ?"
+        ),
         "unexpected SQL: {sql}"
     );
     assert_eq!(
@@ -217,7 +219,10 @@ fn set_operation_operands_are_renumbered_after_the_main_query() {
     let operand = QueryBuilder::<PoSale>::new("po_sales").filter(linq!(|s: PoSale| s.amount > 100));
     let operand_state = operand.state();
     let operand_sql = operand_state.to_sql_with(&PgLikeGenerator);
-    assert!(operand_sql.ends_with("WHERE amount > $1"), "{operand_sql}");
+    assert!(
+        operand_sql.ends_with("WHERE \"amount\" > $1"),
+        "{operand_sql}"
+    );
     let operand_params = operand_state.all_params();
 
     // Main query: the union clause is a QueryBuilder operation (clause order in
@@ -235,11 +240,11 @@ fn set_operation_operands_are_renumbered_after_the_main_query() {
         query.state().all_params(),
     );
     assert!(
-        sql.contains("SELECT $1 AS grant_scope, id AS id FROM po_sales WHERE amount < $2"),
+        sql.contains("SELECT $1 AS \"grant_scope\", \"id\" AS \"id\" FROM \"po_sales\" WHERE \"amount\" < $2"),
         "main query placeholders: {sql}"
     );
     assert!(
-        sql.contains("UNION SELECT * FROM po_sales WHERE amount > $3"),
+        sql.contains("UNION SELECT * FROM \"po_sales\" WHERE \"amount\" > $3"),
         "the operand's placeholder must be shifted past the main params: {sql}"
     );
     assert_eq!(

@@ -34,7 +34,7 @@ fn always_seed_adds_no_sql() {
     let query =
         QueryBuilder::<Product>::new("predicate_products").filter(Predicate::<Product>::always());
 
-    assert_eq!(query.to_sql(), "SELECT * FROM predicate_products");
+    assert_eq!(query.to_sql(), "SELECT * FROM \"predicate_products\"");
     assert!(query.compile_sql().expect("compile").1.is_empty());
 }
 
@@ -55,7 +55,7 @@ fn or_group_keeps_its_parentheses_and_value_order() {
         .expect("compile");
 
     assert!(
-        sql.contains("(name LIKE ?) OR (description LIKE ?)"),
+        sql.contains("(\"name\" LIKE ?) OR (\"description\" LIKE ?)"),
         "OR group must stay grouped: {sql}"
     );
     assert_eq!(
@@ -83,7 +83,7 @@ fn never_seed_disappears_from_an_or_chain() {
 
     assert!(!sql.contains("1=0"), "seed must not leak into SQL: {sql}");
     assert!(
-        sql.contains("(name LIKE ?) OR (description LIKE ?)"),
+        sql.contains("(\"name\" LIKE ?) OR (\"description\" LIKE ?)"),
         "{sql}"
     );
     assert_eq!(params.len(), 2);
@@ -114,7 +114,7 @@ fn any_of_builds_an_or_group_and_empty_is_never() {
         .expect("compile");
 
     assert!(
-        sql.contains("(id = ?) OR (id = ?)"),
+        sql.contains("(\"id\" = ?) OR (\"id\" = ?)"),
         "any_of must be an OR group: {sql}"
     );
     assert_eq!(params, vec![DbValue::I32(1), DbValue::I32(2)]);
@@ -143,7 +143,7 @@ fn all_of_builds_an_and_group_and_empty_is_always() {
 
     assert_eq!(
         sql,
-        "SELECT * FROM predicate_products WHERE (price > ?) AND (price > ?)"
+        "SELECT * FROM \"predicate_products\" WHERE (\"price\" > ?) AND (\"price\" > ?)"
     );
     assert_eq!(params, vec![DbValue::F64(1.0), DbValue::F64(2.0)]);
 
@@ -154,7 +154,7 @@ fn all_of_builds_an_and_group_and_empty_is_always() {
         ))
         .compile_sql()
         .expect("compile");
-    assert_eq!(empty_sql, "SELECT * FROM predicate_products");
+    assert_eq!(empty_sql, "SELECT * FROM \"predicate_products\"");
     assert!(empty_params.is_empty());
 }
 
@@ -177,7 +177,7 @@ fn tenant_guard_is_not_widened_by_an_any_of_group() {
         .expect("compile");
 
     assert!(
-        sql.contains("(id = ?) AND ((price > ?) OR (price > ?))"),
+        sql.contains("(\"id\" = ?) AND ((\"price\" > ?) OR (\"price\" > ?))"),
         "the tenant guard must wrap the OR group: {sql}"
     );
     assert_eq!(
@@ -196,7 +196,7 @@ fn tenant_guard_is_not_widened_by_an_any_of_group() {
         .compile_sql()
         .expect("compile");
     assert_eq!(
-        widened_sql, "SELECT * FROM predicate_products",
+        widened_sql, "SELECT * FROM \"predicate_products\"",
         "always().or(..) matches every row; use any_of for an OR group"
     );
 }
@@ -209,7 +209,10 @@ fn where_appends_to_conditions_added_earlier() {
 
     let (sql, params) = query.compile_sql().expect("compile");
 
-    assert!(sql.contains("(price > ?) AND (name LIKE ?)"), "{sql}");
+    assert!(
+        sql.contains("(\"price\" > ?) AND (\"name\" LIKE ?)"),
+        "{sql}"
+    );
     assert_eq!(
         params,
         vec![DbValue::F64(1.0), DbValue::String("%x%".into())]
@@ -225,7 +228,7 @@ fn empty_in_list_matches_no_rows() {
         .compile_sql()
         .expect("compile");
 
-    assert_eq!(sql, "SELECT * FROM predicate_products WHERE 1 = 0");
+    assert_eq!(sql, "SELECT * FROM \"predicate_products\" WHERE 1 = 0");
     assert!(params.is_empty());
 }
 
@@ -238,7 +241,7 @@ fn predicate_form_yields_a_typed_predicate() {
     let mut state = QueryState::new("predicate_products");
     state.where_expr = Some(predicate.into_expr());
 
-    assert!(state.to_sql().contains("price > ?"));
+    assert!(state.to_sql().contains("\"price\" > ?"));
 }
 
 #[test]
@@ -257,7 +260,10 @@ fn identity_predicates_are_reduced_away() {
         .expect("compile");
 
     assert_eq!(and_sql, or_sql);
-    assert_eq!(and_sql, "SELECT * FROM predicate_products WHERE price > ?");
+    assert_eq!(
+        and_sql,
+        "SELECT * FROM \"predicate_products\" WHERE \"price\" > ?"
+    );
     assert_eq!(and_params, or_params);
     assert!(!and_sql.contains("1=1") && !and_sql.contains("1=0"));
 }
@@ -281,7 +287,10 @@ fn identity_flags_and_option_combinators() {
         .filter(predicate)
         .compile_sql()
         .expect("compile");
-    assert_eq!(sql, "SELECT * FROM predicate_products WHERE price > ?");
+    assert_eq!(
+        sql,
+        "SELECT * FROM \"predicate_products\" WHERE \"price\" > ?"
+    );
     assert_eq!(params, vec![DbValue::F64(1.0)]);
 }
 

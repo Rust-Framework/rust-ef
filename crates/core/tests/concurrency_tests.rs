@@ -89,9 +89,12 @@ async fn test_update_conflict_stale_token() {
 
     // Simulate another writer bumping row_version in the database.
     let mut conn = ctx.provider().get_connection().await.unwrap();
-    conn.execute("UPDATE conc_items SET row_version = 99 WHERE id = 1", &[])
-        .await
-        .unwrap();
+    conn.execute(
+        "UPDATE \"conc_items\" SET \"row_version\" = 99 WHERE \"id\" = 1",
+        &[],
+    )
+    .await
+    .unwrap();
 
     ctx.detect_changes();
     let result = ctx.save_changes().await;
@@ -111,9 +114,12 @@ async fn test_delete_conflict_stale_token() {
 
     // Simulate another writer bumping row_version in the database.
     let mut conn = ctx.provider().get_connection().await.unwrap();
-    conn.execute("UPDATE conc_items SET row_version = 99 WHERE id = 1", &[])
-        .await
-        .unwrap();
+    conn.execute(
+        "UPDATE \"conc_items\" SET \"row_version\" = 99 WHERE \"id\" = 1",
+        &[],
+    )
+    .await
+    .unwrap();
 
     let result = ctx.save_changes().await;
     assert!(
@@ -176,9 +182,12 @@ async fn test_update_after_token_refresh() {
 
     // Concurrent writer bumps row_version.
     let mut conn = ctx.provider().get_connection().await.unwrap();
-    conn.execute("UPDATE conc_items SET row_version = 99 WHERE id = 1", &[])
-        .await
-        .unwrap();
+    conn.execute(
+        "UPDATE \"conc_items\" SET \"row_version\" = 99 WHERE \"id\" = 1",
+        &[],
+    )
+    .await
+    .unwrap();
 
     ctx.detect_changes();
     let result = ctx.save_changes().await;

@@ -189,7 +189,7 @@ async fn sql_query_rows_materializes_a_grouped_report() {
 
     let rows: Vec<CategoryTotal> = ctx
         .sql_query_rows(
-            "SELECT category, SUM(amount) FROM rowmap_items GROUP BY category ORDER BY category",
+            "SELECT \"category\", SUM(\"amount\") FROM \"rowmap_items\" GROUP BY \"category\" ORDER BY \"category\"",
             &[],
         )
         .await

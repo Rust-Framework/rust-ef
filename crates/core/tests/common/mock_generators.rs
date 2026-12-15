@@ -7,9 +7,6 @@ use rust_ef::provider::ISqlGenerator;
 pub struct PgLikeGenerator;
 
 impl ISqlGenerator for PgLikeGenerator {
-    fn select(&self, _: &str, _: &[&str]) -> String {
-        String::new()
-    }
     fn insert(&self, _: &str, _: &[&str], _: bool) -> String {
         String::new()
     }
@@ -39,9 +36,6 @@ impl ISqlGenerator for PgLikeGenerator {
     fn uses_numbered_placeholders(&self) -> bool {
         true
     }
-    fn quote_identifier(&self, identifier: &str) -> String {
-        format!("\"{}\"", identifier)
-    }
     fn auto_increment_syntax(&self) -> &'static str {
         "SERIAL"
     }
@@ -52,9 +46,6 @@ impl ISqlGenerator for PgLikeGenerator {
 pub struct MySqlLikeGenerator;
 
 impl ISqlGenerator for MySqlLikeGenerator {
-    fn select(&self, _: &str, _: &[&str]) -> String {
-        String::new()
-    }
     fn insert(&self, _: &str, _: &[&str], _: bool) -> String {
         String::new()
     }
@@ -81,8 +72,8 @@ impl ISqlGenerator for MySqlLikeGenerator {
     fn parameter_placeholder(&self, _: usize) -> String {
         "?".to_string()
     }
-    fn quote_identifier(&self, identifier: &str) -> String {
-        format!("`{}`", identifier)
+    fn quote_style(&self) -> rust_ef::provider::QuoteStyle {
+        rust_ef::provider::QuoteStyle::MYSQL
     }
     fn auto_increment_syntax(&self) -> &'static str {
         "AUTO_INCREMENT"
@@ -93,9 +84,6 @@ impl ISqlGenerator for MySqlLikeGenerator {
 pub struct SqliteLikeGenerator;
 
 impl ISqlGenerator for SqliteLikeGenerator {
-    fn select(&self, _: &str, _: &[&str]) -> String {
-        String::new()
-    }
     fn insert(&self, _: &str, _: &[&str], _: bool) -> String {
         String::new()
     }
@@ -121,9 +109,6 @@ impl ISqlGenerator for SqliteLikeGenerator {
     }
     fn parameter_placeholder(&self, _: usize) -> String {
         "?".to_string()
-    }
-    fn quote_identifier(&self, identifier: &str) -> String {
-        format!("\"{}\"", identifier)
     }
     fn auto_increment_syntax(&self) -> &'static str {
         "AUTOINCREMENT"

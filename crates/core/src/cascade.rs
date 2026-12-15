@@ -53,13 +53,34 @@ pub struct FixupLink {
 
 /// Generates a batched `INSERT INTO through_table (parent_col, child_col)
 /// VALUES (?, ?), (?, ?), ...` statement for M2M join rows.
-pub fn m2m_insert_sql(table: &str, parent_col: &str, child_col: &str, row_count: usize) -> String {
-    let placeholders: Vec<String> = (0..row_count).map(|_| "(?, ?)".to_string()).collect();
+///
+/// The join table and both column names are identifiers, so they are quoted
+/// with the provider's rule — a join table is no more allowed to be named
+/// `grant`-like than any other. Placeholders follow the dialect's numbering.
+pub fn m2m_insert_sql(
+    gen: &dyn crate::provider::ISqlGenerator,
+    table: &str,
+    parent_col: &str,
+    child_col: &str,
+    row_count: usize,
+) -> String {
+    let mut index = 1usize;
+    let placeholders: Vec<String> = (0..row_count)
+        .map(|_| {
+            let pair = format!(
+                "({}, {})",
+                gen.parameter_placeholder(index),
+                gen.parameter_placeholder(index + 1)
+            );
+            index += 2;
+            pair
+        })
+        .collect();
     format!(
         "INSERT INTO {} ({}, {}) VALUES {}",
-        table,
-        parent_col,
-        child_col,
+        gen.quote_identifier(table),
+        gen.quote_identifier(parent_col),
+        gen.quote_identifier(child_col),
         placeholders.join(", ")
     )
 }

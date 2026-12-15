@@ -96,7 +96,7 @@ async fn seed() -> DbContext {
     ctx
 }
 
-const ROOT: &str = "SELECT * FROM jc_orders";
+const ROOT: &str = "SELECT * FROM \"jc_orders\"";
 
 // ---------------------------------------------------------------------------
 // Legacy single-column JOIN: SQL shape is unchanged
@@ -111,26 +111,26 @@ async fn legacy_single_column_join_sql_is_unchanged() {
     assert_eq!(
         linq!(ctx.set::<JcOrder>(); inner_join |o: JcOrder, s: JcShipment| o.id == s.order_id)
             .to_sql(),
-        format!("{ROOT} INNER JOIN jc_shipments ON jc_orders.id = jc_shipments.order_id")
+        format!("{ROOT} INNER JOIN \"jc_shipments\" ON \"jc_orders\".\"id\" = \"jc_shipments\".\"order_id\"")
     );
     assert_eq!(
         linq!(ctx.set::<JcOrder>(); left_join |o: JcOrder, s: JcShipment| o.id == s.order_id)
             .to_sql(),
-        format!("{ROOT} LEFT JOIN jc_shipments ON jc_orders.id = jc_shipments.order_id")
+        format!("{ROOT} LEFT JOIN \"jc_shipments\" ON \"jc_orders\".\"id\" = \"jc_shipments\".\"order_id\"")
     );
     assert_eq!(
         linq!(ctx.set::<JcOrder>(); right_join |o: JcOrder, s: JcShipment| o.id == s.order_id)
             .to_sql(),
-        format!("{ROOT} RIGHT JOIN jc_shipments ON jc_orders.id = jc_shipments.order_id")
+        format!("{ROOT} RIGHT JOIN \"jc_shipments\" ON \"jc_orders\".\"id\" = \"jc_shipments\".\"order_id\"")
     );
     assert_eq!(
         linq!(ctx.set::<JcOrder>(); full_join |o: JcOrder, s: JcShipment| o.id == s.order_id)
             .to_sql(),
-        format!("{ROOT} FULL JOIN jc_shipments ON jc_orders.id = jc_shipments.order_id")
+        format!("{ROOT} FULL JOIN \"jc_shipments\" ON \"jc_orders\".\"id\" = \"jc_shipments\".\"order_id\"")
     );
     assert_eq!(
         linq!(ctx.set::<JcOrder>(); cross_join s: JcShipment).to_sql(),
-        format!("{ROOT} CROSS JOIN jc_shipments")
+        format!("{ROOT} CROSS JOIN \"jc_shipments\"")
     );
 }
 
@@ -170,8 +170,8 @@ async fn composite_join_sql_shape() {
         )
         .to_sql(),
         format!(
-            "{ROOT} INNER JOIN jc_shipments ON jc_orders.id = jc_shipments.order_id \
-             AND jc_orders.region_id = jc_shipments.region_id"
+            "{ROOT} INNER JOIN \"jc_shipments\" ON \"jc_orders\".\"id\" = \"jc_shipments\".\"order_id\" \
+             AND \"jc_orders\".\"region_id\" = \"jc_shipments\".\"region_id\""
         )
     );
 
@@ -184,8 +184,8 @@ async fn composite_join_sql_shape() {
         )
         .to_sql(),
         format!(
-            "{ROOT} LEFT JOIN jc_shipments ON jc_orders.region_id = jc_shipments.region_id \
-             AND jc_orders.id = jc_shipments.order_id"
+            "{ROOT} LEFT JOIN \"jc_shipments\" ON \"jc_orders\".\"region_id\" = \"jc_shipments\".\"region_id\" \
+             AND \"jc_orders\".\"id\" = \"jc_shipments\".\"order_id\""
         )
     );
 
@@ -197,8 +197,8 @@ async fn composite_join_sql_shape() {
         )
         .to_sql(),
         format!(
-            "{ROOT} INNER JOIN jc_shipments ON jc_orders.id = jc_shipments.order_id \
-             AND jc_orders.region_id = jc_shipments.region_id"
+            "{ROOT} INNER JOIN \"jc_shipments\" ON \"jc_orders\".\"id\" = \"jc_shipments\".\"order_id\" \
+             AND \"jc_orders\".\"region_id\" = \"jc_shipments\".\"region_id\""
         )
     );
 }
@@ -264,9 +264,9 @@ async fn chained_join_sql_shape() {
         )
         .to_sql(),
         format!(
-            "{ROOT} INNER JOIN jc_shipments ON jc_orders.id = jc_shipments.order_id \
-             AND jc_orders.region_id = jc_shipments.region_id \
-             INNER JOIN jc_carrier_notes ON jc_shipments.carrier = jc_carrier_notes.carrier"
+            "{ROOT} INNER JOIN \"jc_shipments\" ON \"jc_orders\".\"id\" = \"jc_shipments\".\"order_id\" \
+             AND \"jc_orders\".\"region_id\" = \"jc_shipments\".\"region_id\" \
+             INNER JOIN \"jc_carrier_notes\" ON \"jc_shipments\".\"carrier\" = \"jc_carrier_notes\".\"carrier\""
         ),
         "the second join must continue from the previously joined table"
     );
@@ -309,8 +309,8 @@ async fn runtime_join_builds_composite_on() {
     assert_eq!(
         sql,
         format!(
-            "{ROOT} INNER JOIN jc_shipments ON jc_orders.id = jc_shipments.order_id \
-             AND jc_orders.region_id = jc_shipments.region_id"
+            "{ROOT} INNER JOIN \"jc_shipments\" ON \"jc_orders\".\"id\" = \"jc_shipments\".\"order_id\" \
+             AND \"jc_orders\".\"region_id\" = \"jc_shipments\".\"region_id\""
         )
     );
 
@@ -341,8 +341,8 @@ async fn runtime_join_from_chains_off_a_joined_table() {
     assert_eq!(
         query.to_sql(),
         format!(
-            "{ROOT} INNER JOIN jc_shipments ON jc_orders.id = jc_shipments.order_id \
-             INNER JOIN jc_carrier_notes ON jc_shipments.carrier = jc_carrier_notes.carrier"
+            "{ROOT} INNER JOIN \"jc_shipments\" ON \"jc_orders\".\"id\" = \"jc_shipments\".\"order_id\" \
+             INNER JOIN \"jc_carrier_notes\" ON \"jc_shipments\".\"carrier\" = \"jc_carrier_notes\".\"carrier\""
         )
     );
 
@@ -372,8 +372,9 @@ async fn join_after_from_cte_uses_the_cte_as_left_table() {
 
     assert_eq!(
         query.to_sql(),
-        "WITH \"filtered\" AS (SELECT * FROM \"jc_orders\" WHERE id > ?) \
-         SELECT * FROM \"filtered\" INNER JOIN jc_shipments ON \"filtered\".id = jc_shipments.order_id",
+        "WITH \"filtered\" AS (SELECT * FROM \"jc_orders\" WHERE \"id\" > ?) SELECT * FROM \
+        \"filtered\" INNER JOIN \"jc_shipments\" ON \"filtered\".\"id\" = \
+        \"jc_shipments\".\"order_id\"",
         "the first JOIN after `from <cte>` must continue from the CTE"
     );
 
@@ -398,7 +399,7 @@ async fn join_after_mixed_case_cte_quotes_the_left_qualifier() {
     assert!(sql.contains("WITH \"HighEarners\""), "{sql}");
     assert!(sql.contains("SELECT * FROM \"HighEarners\""), "{sql}");
     assert!(
-        sql.contains("ON \"HighEarners\".id = jc_shipments.order_id"),
+        sql.contains("ON \"HighEarners\".\"id\" = \"jc_shipments\".\"order_id\""),
         "{sql}"
     );
 }
@@ -422,8 +423,8 @@ async fn filter_joined_qualifies_columns_with_the_joined_table() {
     assert_eq!(
         query.to_sql(),
         format!(
-            "{ROOT} INNER JOIN jc_shipments ON jc_orders.id = jc_shipments.order_id \
-             WHERE jc_shipments.carrier = ?"
+            "{ROOT} INNER JOIN \"jc_shipments\" ON \"jc_orders\".\"id\" = \"jc_shipments\".\"order_id\" \
+             WHERE \"jc_shipments\".\"carrier\" = ?"
         ),
         "the joined-entity predicate must filter the joined table"
     );
@@ -477,8 +478,8 @@ async fn filter_joined_keeps_already_qualified_columns() {
     assert_eq!(
         sql,
         format!(
-            "{ROOT} INNER JOIN jc_shipments ON jc_orders.id = jc_shipments.order_id \
-             WHERE jc_shipments.carrier = ?"
+            "{ROOT} INNER JOIN \"jc_shipments\" ON \"jc_orders\".\"id\" = \"jc_shipments\".\"order_id\" \
+             WHERE \"jc_shipments\".\"carrier\" = ?"
         )
     );
 }
@@ -524,8 +525,8 @@ fn a_join_without_keys_emits_a_valid_on_clause() {
     // builder also debug-asserts non-empty keys, so this asserts the compiled
     // shape of the public `JoinSpec` directly.
     let spec = rust_ef::query::JoinSpec::new(JoinKind::Inner, "jc_shipments", Vec::new());
-    assert_eq!(spec.to_sql(), "INNER JOIN jc_shipments ON 1 = 1");
+    assert_eq!(spec.to_sql(), "INNER JOIN \"jc_shipments\" ON 1 = 1");
 
     let cross = rust_ef::query::JoinSpec::new(JoinKind::Cross, "jc_shipments", Vec::new());
-    assert_eq!(cross.to_sql(), "CROSS JOIN jc_shipments");
+    assert_eq!(cross.to_sql(), "CROSS JOIN \"jc_shipments\"");
 }

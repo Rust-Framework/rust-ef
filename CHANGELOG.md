@@ -9,6 +9,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.11.0] — 2026-12-15 — 运行时标识符统一加引号（保留字表名/列名可用）
+
+> 一句话：2.10 的 DDL 与写路径给标识符加了引号，运行时的 `FROM` / `JOIN` /
+> `WHERE` / `GROUP BY` / `ORDER BY` 却没有。于是 `user`、`grant`、`order` 这类
+> PostgreSQL 保留字……建得出来、读不出来，下游只能把物理表名改成 `identity_user` /
+> `access_grant`。这是框架缺陷，2.11 从根上修掉，并把"引用"收敛成一条规则。
+
+### Fixed（框架缺陷）
+
+- **运行期标识符全部走 `quote_identifier`**：基表 `FROM`、`JOIN` 的表名与 `ON`
+  两侧的表/列、`SELECT` 投影列与别名、聚合列、`GROUP BY`、`ORDER BY`、`WHERE`
+  列。此前只有 DDL、写路径、CTE 名与子查询引用加引号，基表与列名裸输出，撞上
+  保留字即不可用；混合大小写名则会"建表成功、查询失败"。
+- **写路径的同类空档一并补齐**：批量 `UPDATE`（`ExecuteUpdateBuilder`）的表名与
+  `SET` 列名、批量 `DELETE` 的 `DELETE FROM`、保存管线自建的 PK 回填 / 置 NULL /
+  级联 `DELETE`、M2M 关联行 `INSERT`。只修读路径会让"表名叫 `user`"只对读成立、
+  对写/删/级联不成立，比不改更难排查。
+- **占位符方言化**：上述自建语句此前硬编码 `?`，在 PostgreSQL（要求 `$n`）上必然
+  失败；现在与 SQL 文本同源生成。
+- **DDL 转义补齐**：`MigrationDialect::quote` 原先不转义内嵌引号，而
+  `quote_identifier` 转义；两者现在共用同一条规则。
+
+### Changed
+
+- 新增 `provider::QuoteStyle`（`ANSI` / `MYSQL`）：切开限定名、加倍内嵌定界符的
+  算法只有一份，方言差异只剩"用哪对定界符"。
+- `ISqlGenerator::quote_identifier` 由必需方法变为默认方法，新增
+  `quote_style()`（默认 ANSI）。PG/SQLite 不再各写一份引用代码，MySQL 只声明反引号。
+- `MigrationDialect` 新增 `quote_style()`；迁移仍不依赖 `ISqlGenerator`，离线生成
+  脚本的能力不变。
+- 删除 `JoinSpec::left_table_is_cte`：所有标识符都引用之后，CTE 引用与基表引用渲染
+  完全一致，2.9 遗留的"同一类标识符两种行为"分支消失。
+- `group_by`（`QueryBuilder` 与 `SelectQueryBuilder`）补上
+  `debug_assert_identifier_columns`：它是最后一个没有断言"入参是标识符"的运行期入口。
+- `QuoteStyle` 在 debug 构建拒绝"已被引号包裹"的入参（`"""user"""` 会指向另一个
+  关系），把 2.10 时代的手工加引号绕过暴露在开发期。
+
+### Removed（BREAKING）
+
+- `ISqlGenerator::select()`：全仓零调用，却是第二套"看起来正确"的 SELECT 组装
+  逻辑，留着就会再次与查询编译器漂移。读懂 `to_sql()` 即可，无需它。
+- `cascade::m2m_insert_sql` 新增 `gen: &dyn ISqlGenerator` 首参（此前裸拼标识符与
+  `?` 占位符）。
+
+### Migration
+
+- `to_sql()` 的输出文本带引号；依赖 SQL 文本断言的测试与日志匹配需同步（执行语义
+  不变，见 `docs/v2.11-migration-guide.md`）。
+- 不要再给传给运行期 API 的标识符手工加引号（debug 构建会断言拒绝）。
+- SQLite 的 DQS 例外：加了引号的列名写错会退化成字符串常量而不是报错，靠
+  `debug_assert_identifier` 与"标识符只来自代码常量"的既有约束兜底。
+
+### 顺带修复
+
+- `dbcontext_options_service_tests` 对齐 rust-dix 1.2：`IServiceResolverExt::resolve_arc`
+  已改名为 `resolve`，此前该测试目标在 rust-dix ≥ 1.2 下无法编译。
+
 ## [2.10.0] — 2026-12-03 — 命名简化（order_by_field → order_by）
 
 > 注意：本次为破坏性改名（移除旧名 `order_by_field` 等）。按 SemVer 建议主版本升级；

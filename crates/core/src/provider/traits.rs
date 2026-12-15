@@ -8,8 +8,6 @@ use super::db_value::DbValue;
 
 /// Represents a SQL dialect with specific syntax for common operations.
 pub trait ISqlGenerator: Send + Sync {
-    /// Generates a SELECT statement.
-    fn select(&self, table: &str, columns: &[&str]) -> String;
     /// Generates an INSERT statement.
     fn insert(&self, table: &str, columns: &[&str], returning: bool) -> String;
     /// Generates a multi-row INSERT statement with `row_count` value groups
@@ -80,8 +78,24 @@ pub trait ISqlGenerator: Send + Sync {
     fn pagination(&self, skip: Option<usize>, take: Option<usize>) -> String;
     /// Returns the parameter placeholder (e.g., `$1` for PG, `?` for MySQL).
     fn parameter_placeholder(&self, index: usize) -> String;
-    /// Returns the identifier quoting character (e.g., `"` for PG, `` ` `` for MySQL).
-    fn quote_identifier(&self, identifier: &str) -> String;
+    /// The delimiter pair this dialect quotes identifiers with.
+    ///
+    /// The only dialect difference in quoting is this pair: splitting a
+    /// qualified name and doubling an embedded delimiter are shared, so a
+    /// provider overrides this and not the algorithm.
+    fn quote_style(&self) -> super::quoting::QuoteStyle {
+        super::quoting::QuoteStyle::ANSI
+    }
+
+    /// Quotes one identifier (or dotted `schema.table` name) for this dialect.
+    ///
+    /// Every identifier position in generated SQL goes through this method:
+    /// `FROM` / `JOIN` tables, projection columns and aliases, `WHERE` /
+    /// `GROUP BY` / `ORDER BY` columns, `SET` targets, and the hand-built
+    /// statements in the save pipeline. See [`QuoteStyle`](super::quoting::QuoteStyle).
+    fn quote_identifier(&self, identifier: &str) -> String {
+        self.quote_style().quote(identifier)
+    }
     /// Returns the dialect-specific auto-increment syntax.
     fn auto_increment_syntax(&self) -> &'static str;
 

@@ -304,15 +304,15 @@ fn count_sql_shape_is_dialect_agnostic() {
 
     assert_eq!(
         state.to_sql_with(&rust_ef_sqlite::SqliteSqlGenerator::new()),
-        "SELECT COUNT(*) FROM pagination_page_orders WHERE tenant_id = ?"
+        "SELECT COUNT(*) FROM \"pagination_page_orders\" WHERE \"tenant_id\" = ?"
     );
     assert_eq!(
         state.to_sql_with(&rust_ef_postgres::PostgresSqlGenerator::new()),
-        "SELECT COUNT(*) FROM pagination_page_orders WHERE tenant_id = $1"
+        "SELECT COUNT(*) FROM \"pagination_page_orders\" WHERE \"tenant_id\" = $1"
     );
     assert_eq!(
         state.to_sql_with(&rust_ef_mysql::MySqlSqlGenerator::new()),
-        "SELECT COUNT(*) FROM pagination_page_orders WHERE tenant_id = ?"
+        "SELECT COUNT(*) FROM `pagination_page_orders` WHERE `tenant_id` = ?"
     );
 }
 
@@ -330,18 +330,18 @@ fn page_sql_shape_uses_each_dialect_pagination() {
 
     assert_eq!(
         state.to_sql_with(&rust_ef_sqlite::SqliteSqlGenerator::new()),
-        "SELECT * FROM pagination_page_orders WHERE tenant_id = ? ORDER BY created_at DESC \
-         LIMIT 10 OFFSET 10"
+        "SELECT * FROM \"pagination_page_orders\" WHERE \"tenant_id\" = ? ORDER BY \"created_at\" \
+        DESC LIMIT 10 OFFSET 10"
     );
     assert_eq!(
         state.to_sql_with(&rust_ef_postgres::PostgresSqlGenerator::new()),
-        "SELECT * FROM pagination_page_orders WHERE tenant_id = $1 ORDER BY created_at DESC \
-         OFFSET 10 LIMIT 10"
+        "SELECT * FROM \"pagination_page_orders\" WHERE \"tenant_id\" = $1 ORDER BY \
+        \"created_at\" DESC OFFSET 10 LIMIT 10"
     );
     assert_eq!(
         state.to_sql_with(&rust_ef_mysql::MySqlSqlGenerator::new()),
-        "SELECT * FROM pagination_page_orders WHERE tenant_id = ? ORDER BY created_at DESC \
-         LIMIT 10 OFFSET 10"
+        "SELECT * FROM `pagination_page_orders` WHERE `tenant_id` = ? ORDER BY `created_at` \
+        DESC LIMIT 10 OFFSET 10"
     );
 }
 

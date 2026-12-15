@@ -476,10 +476,11 @@ impl<T: IEntityType> QueryBuilder<T> {
             ),
             None => String::new(),
         };
+        let table = gen.quote_identifier(&self.state.from);
         let sql = if where_clause.is_empty() {
-            format!("DELETE FROM {}", self.state.from)
+            format!("DELETE FROM {table}")
         } else {
-            format!("DELETE FROM {} WHERE {}", self.state.from, where_clause)
+            format!("DELETE FROM {table} WHERE {where_clause}")
         };
         let mut conn = provider.get_connection().await?;
         conn.execute(&sql, &params).await

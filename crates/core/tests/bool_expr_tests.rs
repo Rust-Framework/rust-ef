@@ -22,7 +22,7 @@ mod bool_expr_tests {
         let sql = state.to_sql();
         assert_eq!(
             sql,
-            "SELECT * FROM items WHERE ((a = ?) AND ((a = ?) OR (b < ?))) AND (c > ?)"
+            "SELECT * FROM \"items\" WHERE ((\"a\" = ?) AND ((\"a\" = ?) OR (\"b\" < ?))) AND (\"c\" > ?)"
         );
     }
 
@@ -35,7 +35,7 @@ mod bool_expr_tests {
             DbValue::I32(5),
         ))));
         let sql = state.to_sql();
-        assert_eq!(sql, "SELECT * FROM items WHERE NOT (status = ?)");
+        assert_eq!(sql, "SELECT * FROM \"items\" WHERE NOT (\"status\" = ?)");
     }
 
     #[test]
@@ -66,7 +66,7 @@ mod bool_expr_tests {
         let sql = state.to_sql();
         assert_eq!(
             sql,
-            "SELECT * FROM posts WHERE (rating > ?) OR (featured = ?)"
+            "SELECT * FROM \"posts\" WHERE (\"rating\" > ?) OR (\"featured\" = ?)"
         );
     }
 }

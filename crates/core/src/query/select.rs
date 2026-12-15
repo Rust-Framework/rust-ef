@@ -75,7 +75,11 @@ impl<T: IEntityType> SelectQueryBuilder<T> {
     // -------------------------------------------------------------------
 
     /// Replaces the GROUP BY columns.
+    ///
+    /// Same identifier contract as `QueryBuilder::group_by`: each entry is
+    /// quoted on emission.
     pub fn group_by(mut self, columns: &[&str]) -> Self {
+        super::expr::debug_assert_identifier_columns(columns, "GROUP BY column");
         self.state.group_bys = columns.iter().map(|c| c.to_string()).collect();
         self
     }

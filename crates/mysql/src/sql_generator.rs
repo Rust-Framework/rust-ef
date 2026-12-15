@@ -11,19 +11,6 @@ impl MySqlSqlGenerator {
 }
 
 impl ISqlGenerator for MySqlSqlGenerator {
-    fn select(&self, table: &str, columns: &[&str]) -> String {
-        let cols = if columns.is_empty() {
-            "*".to_string()
-        } else {
-            columns
-                .iter()
-                .map(|c| self.quote_identifier(c))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        format!("SELECT {} FROM {}", cols, self.quote_identifier(table))
-    }
-
     fn insert(&self, table: &str, columns: &[&str], _returning: bool) -> String {
         let cols = columns
             .iter()
@@ -182,12 +169,8 @@ impl ISqlGenerator for MySqlSqlGenerator {
         "?".to_string()
     }
 
-    fn quote_identifier(&self, identifier: &str) -> String {
-        identifier
-            .split('.')
-            .map(|part| format!("`{}`", part.replace('`', "``")))
-            .collect::<Vec<_>>()
-            .join(".")
+    fn quote_style(&self) -> rust_ef::provider::QuoteStyle {
+        rust_ef::provider::QuoteStyle::MYSQL
     }
 
     fn auto_increment_syntax(&self) -> &'static str {
@@ -204,5 +187,23 @@ impl ISqlGenerator for MySqlSqlGenerator {
 
     fn last_insert_id_returns_first(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MySqlSqlGenerator;
+    use rust_ef::provider::ISqlGenerator;
+
+    /// MySQL is the only dialect whose delimiter pair differs, so this is the
+    /// provider-level half of the "one quoting rule" test suite; the shared
+    /// algorithm (dotted names, doubled delimiters) is covered by
+    /// `provider::quoting` unit tests.
+    #[test]
+    fn identifiers_are_backtick_quoted() {
+        let gen = MySqlSqlGenerator::new();
+        assert_eq!(gen.quote_identifier("user"), "`user`");
+        assert_eq!(gen.quote_identifier("app.user"), "`app`.`user`");
+        assert_eq!(gen.quote_identifier("we`ird"), "`we``ird`");
     }
 }

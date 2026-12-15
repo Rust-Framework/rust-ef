@@ -24,9 +24,6 @@ use super::state::QueryState;
 pub(crate) struct PortablePlaceholderGenerator;
 
 impl crate::provider::ISqlGenerator for PortablePlaceholderGenerator {
-    fn select(&self, _: &str, _: &[&str]) -> String {
-        String::new()
-    }
     fn insert(&self, _: &str, _: &[&str], _: bool) -> String {
         String::new()
     }
@@ -59,13 +56,6 @@ impl crate::provider::ISqlGenerator for PortablePlaceholderGenerator {
     }
     fn parameter_placeholder(&self, _: usize) -> String {
         "?".to_string()
-    }
-    fn quote_identifier(&self, identifier: &str) -> String {
-        identifier
-            .split('.')
-            .map(|part| format!("\"{}\"", part.replace('"', "\"\"")))
-            .collect::<Vec<_>>()
-            .join(".")
     }
     fn auto_increment_syntax(&self) -> &'static str {
         "AUTOINCREMENT"
@@ -217,13 +207,49 @@ fn compile_in_subquery(
 pub(crate) fn collect_bool_expr_values(expr: &BoolExpr) -> Vec<DbValue> {
     let mut param_idx = 1usize;
     let mut params = Vec::new();
-    let _ = compile_bool_expr_into(
-        expr,
-        &PortablePlaceholderGenerator,
-        &mut param_idx,
-        &mut params,
-    );
+    let _ = compile_bool_expr_into(expr, &ValueOnlyGenerator, &mut param_idx, &mut params);
     params
+}
+
+/// Generator used by [`collect_bool_expr_values`] purely to walk an expression
+/// and pick up its bound values; the rendered SQL is discarded.
+///
+/// Identifiers are emitted verbatim on purpose. This runs at *build* time
+/// (`QueryBuilder::filter`, global-filter registration), before
+/// [`resolve_state_subqueries`] has filled in a correlated `SubquerySpec`, so
+/// an unresolved spec still has empty table/column names. Quoting those would
+/// trip the "empty identifier" guard for SQL that is never executed, and
+/// resolving one here would duplicate the resolution rules.
+struct ValueOnlyGenerator;
+
+impl crate::provider::ISqlGenerator for ValueOnlyGenerator {
+    fn insert(&self, _table: &str, _columns: &[&str], _returning: bool) -> String {
+        String::new()
+    }
+    fn update(&self, _table: &str, _set_columns: &[&str], _where_clause: &str) -> String {
+        String::new()
+    }
+    fn delete(&self, _table: &str, _where_clause: &str) -> String {
+        String::new()
+    }
+    fn create_table(&self, _table: &str, _columns: &[(String, String)]) -> String {
+        String::new()
+    }
+    fn drop_table(&self, _table: &str) -> String {
+        String::new()
+    }
+    fn pagination(&self, _skip: Option<usize>, _take: Option<usize>) -> String {
+        String::new()
+    }
+    fn parameter_placeholder(&self, _index: usize) -> String {
+        "?".to_string()
+    }
+    fn quote_identifier(&self, identifier: &str) -> String {
+        identifier.to_string()
+    }
+    fn auto_increment_syntax(&self) -> &'static str {
+        "AUTOINCREMENT"
+    }
 }
 
 /// One lexed segment of a pre-compiled raw SQL fragment.

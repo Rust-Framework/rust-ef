@@ -360,14 +360,14 @@ mod linq_tests {
             .set::<LinqBlog>()
             .filter(linq!(|b: LinqBlog| ids.contains(b.rating)))
             .to_sql();
-        assert!(sql.contains("rating IN (?, ?)"), "Vec<i64>: {sql}");
+        assert!(sql.contains("\"rating\" IN (?, ?)"), "Vec<i64>: {sql}");
 
         let urls: Vec<String> = vec!["a.example".into(), "b.example".into()];
         let sql = ctx
             .set::<LinqBlog>()
             .filter(linq!(|b: LinqBlog| urls.contains(b.url)))
             .to_sql();
-        assert!(sql.contains("url IN (?, ?)"), "Vec<String>: {sql}");
+        assert!(sql.contains("\"url\" IN (?, ?)"), "Vec<String>: {sql}");
     }
 
     /// EF-1 acceptance: a local collection on the receiver side compiles to
@@ -382,7 +382,10 @@ mod linq_tests {
             .set::<LinqBlog>()
             .filter(linq!(|b: LinqBlog| ids.contains(b.rating)))
             .to_sql();
-        assert!(sql.contains("rating IN (?, ?)"), "expected IN, got: {sql}");
+        assert!(
+            sql.contains("\"rating\" IN (?, ?)"),
+            "expected IN, got: {sql}"
+        );
     }
 
     /// EF-1: the IN receiver is a collection expression, not a column — it may
@@ -400,7 +403,10 @@ mod linq_tests {
             .set::<LinqBlog>()
             .filter(linq!(|b: LinqBlog| ids_for_in().contains(b.rating)))
             .to_sql();
-        assert!(sql.contains("rating IN (?, ?)"), "expected IN, got: {sql}");
+        assert!(
+            sql.contains("\"rating\" IN (?, ?)"),
+            "expected IN, got: {sql}"
+        );
     }
 
     /// EF-1 acceptance: `b.name.contains(value)` must keep compiling to LIKE
@@ -415,7 +421,7 @@ mod linq_tests {
             .set::<LinqBlog>()
             .filter(linq!(|b: LinqBlog| b.url.contains(needle)))
             .to_sql();
-        assert!(sql.contains("url LIKE ?"), "expected LIKE, got: {sql}");
+        assert!(sql.contains("\"url\" LIKE ?"), "expected LIKE, got: {sql}");
         assert!(!sql.contains(" IN "), "must not become IN: {sql}");
     }
 }

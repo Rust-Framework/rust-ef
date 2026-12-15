@@ -92,8 +92,8 @@ fn grouped_projection_sql_shape_has_group_by_alias_order_and_limit() {
 
     assert_eq!(
         sql,
-        "SELECT category AS category, SUM(amount) AS sum_amount, COUNT(*) AS count \
-         FROM grp_sales GROUP BY category ORDER BY sum_amount DESC LIMIT 10"
+        "SELECT \"category\" AS \"category\", SUM(\"amount\") AS \"sum_amount\", COUNT(*) AS \
+        \"count\" FROM \"grp_sales\" GROUP BY \"category\" ORDER BY \"sum_amount\" DESC LIMIT 10"
     );
 }
 
@@ -114,8 +114,9 @@ fn grouped_projection_sql_shape_supports_multiple_keys_and_pagination() {
 
     assert_eq!(
         sql,
-        "SELECT category AS category, region AS region, AVG(amount) AS avg_amount \
-         FROM grp_sales GROUP BY category, region ORDER BY category ASC LIMIT 5 OFFSET 2"
+        "SELECT \"category\" AS \"category\", \"region\" AS \"region\", AVG(\"amount\") AS \
+        \"avg_amount\" FROM \"grp_sales\" GROUP BY \"category\", \"region\" ORDER BY \
+        \"category\" ASC LIMIT 5 OFFSET 2"
     );
 }
 
@@ -136,8 +137,8 @@ fn clause_order_select_then_group_matches_group_then_select() {
     assert_eq!(select_first, group_first);
     assert_eq!(
         select_first,
-        "SELECT category AS category, SUM(amount) AS sum_amount \
-         FROM grp_sales GROUP BY category"
+        "SELECT \"category\" AS \"category\", SUM(\"amount\") AS \"sum_amount\" FROM \
+        \"grp_sales\" GROUP BY \"category\""
     );
 }
 
@@ -152,7 +153,7 @@ fn grouped_projection_sql_shape_can_be_distinct() {
 
     assert_eq!(
         sql,
-        "SELECT DISTINCT category AS category FROM grp_sales GROUP BY category"
+        "SELECT DISTINCT \"category\" AS \"category\" FROM \"grp_sales\" GROUP BY \"category\""
     );
 }
 
@@ -182,9 +183,9 @@ fn sql_shape_for_coalesce_literal_and_case_projections() {
 
     assert_eq!(
         sql,
-        "SELECT category AS category, COALESCE(SUM(amount), ?) AS sum_amount, \
-         ? AS grant_scope, CASE WHEN amount > ? THEN ? ELSE ? END AS size \
-         FROM grp_sales GROUP BY category"
+        "SELECT \"category\" AS \"category\", COALESCE(SUM(\"amount\"), ?) AS \"sum_amount\", ? \
+        AS \"grant_scope\", CASE WHEN \"amount\" > ? THEN ? ELSE ? END AS \"size\" FROM \
+        \"grp_sales\" GROUP BY \"category\""
     );
 }
 
@@ -217,8 +218,8 @@ fn params_follow_sql_text_order_projection_where_having() {
     let sql = state.to_sql();
     assert_eq!(
         sql,
-        "SELECT ? AS grant_scope, SUM(amount) AS sum_amount FROM grp_sales \
-         WHERE quantity > ? GROUP BY category HAVING SUM(amount) > ?"
+        "SELECT ? AS \"grant_scope\", SUM(\"amount\") AS \"sum_amount\" FROM \"grp_sales\" WHERE \
+        \"quantity\" > ? GROUP BY \"category\" HAVING SUM(\"amount\") > ?"
     );
     assert_eq!(
         state.all_params(),
@@ -234,8 +235,8 @@ fn params_follow_sql_text_order_projection_where_having() {
     let pg_sql = state.to_sql_with(&PgLikeGenerator);
     assert_eq!(
         pg_sql,
-        "SELECT $1 AS grant_scope, SUM(amount) AS sum_amount FROM grp_sales \
-         WHERE quantity > $2 GROUP BY category HAVING SUM(amount) > $3"
+        "SELECT $1 AS \"grant_scope\", SUM(\"amount\") AS \"sum_amount\" FROM \"grp_sales\" WHERE \
+        \"quantity\" > $2 GROUP BY \"category\" HAVING SUM(\"amount\") > $3"
     );
 }
 
@@ -258,7 +259,7 @@ fn case_projection_params_are_ordered_condition_then_result() {
 
     assert_eq!(
         state.to_sql(),
-        "SELECT CASE WHEN amount > ? THEN ? ELSE ? END AS size FROM grp_sales"
+        "SELECT CASE WHEN \"amount\" > ? THEN ? ELSE ? END AS \"size\" FROM \"grp_sales\""
     );
     assert_eq!(
         state.all_params(),
@@ -566,7 +567,7 @@ fn plain_columns_and_typed_items_compose_instead_of_dropping_columns() {
         .to_sql();
 
     assert!(
-        sql.contains("category AS category, SUM(amount) AS sum_amount"),
+        sql.contains("\"category\" AS \"category\", SUM(\"amount\") AS \"sum_amount\""),
         "the plain select column must be kept: {sql}"
     );
     assert_eq!(

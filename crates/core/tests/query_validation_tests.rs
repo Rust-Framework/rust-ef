@@ -99,13 +99,13 @@ fn star_select_with_group_by_is_rejected_by_validation() {
     state.group_bys = vec!["label".to_string()];
     let error = state
         .try_compile_with(&PgLikeGenerator)
-        .expect_err("SELECT * + GROUP BY is not executable");
+        .expect_err("SELECT * + GROUP BY is not \"executable\"");
     assert!(
         matches!(error, EFError::Configuration(..)),
         "expected configuration error, got {error:?}"
     );
     // `to_sql` remains usable for shape/diagnostics (unchecked).
-    assert!(state.to_sql().contains("GROUP BY label"));
+    assert!(state.to_sql().contains("GROUP BY \"label\""));
 }
 
 #[test]
@@ -168,7 +168,7 @@ fn raw_cte_question_placeholders_are_ported_to_the_provider() {
     let query = QueryBuilder::<QvRow>::new("qv_rows")
         .with_cte_internal(
             "big",
-            "SELECT * FROM qv_rows WHERE amount > ?",
+            "SELECT * FROM \"qv_rows\" WHERE \"amount\" > ?",
             vec![DbValue::I64(10)],
             &[],
         )
@@ -181,8 +181,8 @@ fn raw_cte_question_placeholders_are_ported_to_the_provider() {
         .expect("compile");
     assert_eq!(
         sql,
-        "WITH \"big\" AS (SELECT * FROM qv_rows WHERE amount > $1) \
-         SELECT * FROM \"big\" WHERE label = $2"
+        "WITH \"big\" AS (SELECT * FROM \"qv_rows\" WHERE \"amount\" > $1) SELECT * FROM \"big\" \
+        WHERE \"label\" = $2"
     );
     assert_eq!(
         params,
@@ -196,14 +196,14 @@ fn from_cte_quotes_the_reference_like_the_with_declaration() {
     // reference must use the same quoted spelling or PostgreSQL folds it to
     // `highearners` and the statement fails.
     let query = QueryBuilder::<QvRow>::new("qv_rows")
-        .with_cte_internal("HighEarners", "SELECT * FROM qv_rows", Vec::new(), &[])
+        .with_cte_internal("HighEarners", "SELECT * FROM \"qv_rows\"", Vec::new(), &[])
         .from_cte("HighEarners");
     let (sql, _) = query
         .state()
         .compile_sql_with::<QvRow>(&PgLikeGenerator)
         .expect("compile");
     assert!(
-        sql.starts_with("WITH \"HighEarners\" AS (SELECT * FROM qv_rows)"),
+        sql.starts_with("WITH \"HighEarners\" AS (SELECT * FROM \"qv_rows\")"),
         "{sql}"
     );
     assert!(sql.contains(" FROM \"HighEarners\""), "{sql}");
@@ -254,7 +254,7 @@ async fn set_operation_operand_question_placeholders_are_ported() {
         .compile_sql_with::<QvRow>(&PgLikeGenerator)
         .expect("compile");
     assert!(
-        sql.contains("WHERE amount < $1 UNION SELECT * FROM qv_rows WHERE amount > $2"),
+        sql.contains("WHERE \"amount\" < $1 UNION SELECT * FROM \"qv_rows\" WHERE \"amount\" > $2"),
         "unexpected SQL: {sql}"
     );
     assert_eq!(params, vec![DbValue::I32(999), DbValue::I32(100)]);
@@ -287,7 +287,7 @@ fn having_lowers_into_the_shared_boolean_algebra() {
         .compile_sql_with::<QvRow>(&PgLikeGenerator)
         .expect("compile");
     assert!(
-        sql.contains("HAVING SUM(amount) > $1"),
+        sql.contains("HAVING SUM(\"amount\") > $1"),
         "unexpected SQL: {sql}"
     );
     assert_eq!(params, vec![DbValue::I64(5)]);
@@ -357,7 +357,9 @@ fn multiple_having_fragments_keep_their_boolean_grouping() {
 
     let sql = state.to_sql();
     assert!(
-        sql.contains("HAVING (SUM(amount) > ?) AND ((SUM(amount) > ?) OR (MAX(amount) < ?))"),
+        sql.contains(
+            "HAVING (SUM(\"amount\") > ?) AND ((SUM(\"amount\") > ?) OR (MAX(\"amount\") < ?))"
+        ),
         "HAVING fragments must be parenthesised: {sql}"
     );
     assert_eq!(state.all_params().len(), 3);
@@ -454,7 +456,7 @@ fn exists_subquery_predicate_keeps_its_or_grouping() {
 
     let sql = state.to_sql();
     assert!(
-        sql.contains("AND ((a = ?) OR (b = ?))"),
+        sql.contains("AND ((\"a\" = ?) OR (\"b\" = ?))"),
         "the EXISTS predicate must stay parenthesised under AND: {sql}"
     );
 }
@@ -465,7 +467,7 @@ fn raw_fragments_validate_placeholder_arity() {
     let query = QueryBuilder::<QvRow>::new("qv_rows")
         .with_cte_internal(
             "bad",
-            "SELECT * FROM qv_rows WHERE a = ? AND b = ?",
+            "SELECT * FROM \"qv_rows\" WHERE \"a\" = ? AND \"b\" = ?",
             vec![DbValue::I64(1)],
             &[],
         )

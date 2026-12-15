@@ -185,8 +185,9 @@ async fn txn_sql_query_sees_uncommitted_write() {
             ctx.update::<TxnScopeItem>(item);
             ctx.save_changes().await?;
 
-            let rows: Vec<TxnScopeItem> =
-                ctx.sql_query("SELECT * FROM txn_scope_items", &[]).await?;
+            let rows: Vec<TxnScopeItem> = ctx
+                .sql_query("SELECT * FROM \"txn_scope_items\"", &[])
+                .await?;
             assert_eq!(
                 rows[0].value, 2,
                 "sql_query inside the transaction must use the transaction connection"

@@ -60,7 +60,7 @@ async fn public_set_column_builds_update_sql() {
         .to_sql();
 
     assert!(
-        sql.starts_with("UPDATE ef3_orders SET status = ?, version = ?"),
+        sql.starts_with("UPDATE \"ef3_orders\" SET \"status\" = ?, \"version\" = ?"),
         "unexpected UPDATE SQL: {sql}"
     );
     assert!(sql.contains("WHERE"), "expected a WHERE clause: {sql}");

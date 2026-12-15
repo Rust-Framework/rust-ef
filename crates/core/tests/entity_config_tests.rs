@@ -543,7 +543,7 @@ async fn sqlite_generated_column_is_computed_by_database() {
     .unwrap();
 
     let rows = conn
-        .query("SELECT total FROM line_items", &[])
+        .query("SELECT \"total\" FROM \"line_items\"", &[])
         .await
         .unwrap();
     assert_eq!(rows.len(), 1);

@@ -379,7 +379,7 @@ async fn sqlite_upgrade_adds_column_and_index_preserving_data() {
 
     // Existing rows are preserved and take the new column's default.
     let rows = connection
-        .query("SELECT stock, name FROM widgets", &[])
+        .query("SELECT \"stock\", \"name\" FROM \"widgets\"", &[])
         .await
         .expect("select rows");
     assert_eq!(rows.len(), 1);
@@ -398,7 +398,7 @@ async fn sqlite_upgrade_adds_column_and_index_preserving_data() {
 
     // Runtime diffs do not write migration history rows.
     let history = connection
-        .query("SELECT COUNT(*) FROM __ef_migrations_history", &[])
+        .query("SELECT COUNT(*) FROM \"__ef_migrations_history\"", &[])
         .await
         .expect("history count");
     assert_eq!(i64::try_from(history[0][0].clone()).unwrap(), 1);
@@ -616,7 +616,10 @@ async fn sqlite_rebuild_applies_check_and_fk_preserving_data_and_triggers() {
     // Data preserved, new column got its default.
     let mut connection = provider.get_connection().await.expect("connection");
     let rows = connection
-        .query("SELECT id, parent_id, amount, note FROM ef_children", &[])
+        .query(
+            "SELECT \"id\", \"parent_id\", \"amount\", \"note\" FROM \"ef_children\"",
+            &[],
+        )
         .await
         .expect("select children");
     assert_eq!(rows.len(), 1);
@@ -742,7 +745,7 @@ async fn sqlite_rebuild_rolls_back_when_existing_rows_violate_new_check() {
     );
     assert!(children.foreign_keys.is_empty());
     let rows = connection
-        .query("SELECT COUNT(*), MIN(amount) FROM ef_children", &[])
+        .query("SELECT COUNT(*), MIN(\"amount\") FROM \"ef_children\"", &[])
         .await
         .expect("select children");
     assert_eq!(i64::try_from(rows[0][0].clone()).unwrap(), 1);
@@ -778,7 +781,7 @@ async fn sqlite_rebuild_rolls_back_when_foreign_key_check_finds_orphans() {
     assert!(children.foreign_keys.is_empty(), "FK must not be applied");
     let mut connection = provider.get_connection().await.expect("connection");
     let rows = connection
-        .query("SELECT COUNT(*) FROM ef_children", &[])
+        .query("SELECT COUNT(*) FROM \"ef_children\"", &[])
         .await
         .expect("select children");
     assert_eq!(i64::try_from(rows[0][0].clone()).unwrap(), 1);

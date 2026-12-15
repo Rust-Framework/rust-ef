@@ -64,8 +64,8 @@ use super::ast::BoolExpr;
 /// let sql = QueryBuilder::<Product>::new("products")
 ///     .filter(predicate)
 ///     .to_sql();
-/// // NOT (is_deleted = ?) AND ((name LIKE ?) OR (description LIKE ?)) AND (price >= ?)
-/// assert!(sql.contains("(name LIKE ?) OR (description LIKE ?)"));
+/// // NOT ("is_deleted" = ?) AND (("name" LIKE ?) OR ("description" LIKE ?)) AND ("price" >= ?)
+/// assert!(sql.contains("(\"name\" LIKE ?) OR (\"description\" LIKE ?)"));
 /// ```
 #[derive(Debug, Clone)]
 pub struct Predicate<T: IEntityType> {

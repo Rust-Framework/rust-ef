@@ -170,7 +170,7 @@ async fn bootstrap_with_seed_inserts_model_declared_rows() {
 
     let mut conn = provider.get_connection().await.unwrap();
     let rows = conn
-        .query("SELECT code FROM boot_roles ORDER BY code", &[])
+        .query("SELECT \"code\" FROM \"boot_roles\" ORDER BY \"code\"", &[])
         .await
         .unwrap();
     let codes: Vec<String> = rows
@@ -197,7 +197,7 @@ async fn dbcontext_bootstrap_runs_bootstrap_then_seed_in_one_call() {
 
     let mut conn = ctx.provider().get_connection().await.unwrap();
     let rows = conn
-        .query("SELECT COUNT(*) FROM boot_roles", &[])
+        .query("SELECT COUNT(*) FROM \"boot_roles\"", &[])
         .await
         .unwrap();
     assert_eq!(i64::try_from(rows[0][0].clone()).unwrap(), 1);
