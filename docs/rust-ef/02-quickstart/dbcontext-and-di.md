@@ -12,9 +12,9 @@ let mut builder = DbContextOptionsBuilder::new();
 builder.use_sqlite("app.db");
 let mut ctx = DbContext::from_options(&builder.build())?;
 // from_options() 自动发现所有 #[derive(EntityType)] 标注的实体
-// 并应用所有 #[entity(T)] 配置 —— 无需手动调用 discover_entities()
+// 并应用所有 #[entity(T)] 配置 —— 无需手动注册
 
-ctx.ensure_created().await?;  // 直接建表，元数据已就绪
+ctx.bootstrap().await?;  // 幂等：创建缺失的表、索引与外键，启动时可直接调用
 ```
 
 ## DI 注册（推荐）
@@ -77,7 +77,7 @@ let mut logs: DbContext = provider.get_keyed_owned("logs").unwrap();
 
 | 点 | 说明 |
 |---|------|
-| `from_options()` 自动发现实体 | 自动调用 `discover_entities()`，无需手动注册元数据 |
+| `from_options()` 自动发现实体 | 从注册表构建元数据缓存，无需手动注册元数据 |
 | `set::<T>()` 是 lazy 的 | 首次调用时创建 DbSet，重复调用返回同一实例 |
 | `ensure_created()` 可直接调用 | 元数据已在 `from_options()` 中自动就绪 |
 | Owned 解析（推荐） | `get_owned()` → `DbContext`，`&mut self` 访问，无需锁 |

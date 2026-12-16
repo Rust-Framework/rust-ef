@@ -80,7 +80,7 @@ cargo package -p rust-ef --no-verify --list  # 确认 README.md / Cargo.toml 在
 - [ ] 工作区 `Cargo.toml` 的 `version` 与所有内部依赖版本一致
 - [ ] `rust-version`（当前 1.95）与实际构建工具链匹配
 - [ ] `docs/rust-ef/INDEX.json` 与 README 中的版本号已更新
-- [ ] 迁移指南（当前 `docs/v2.9-migration-guide.md`）已更新；与配对发布说明
+- [ ] 迁移指南/升级说明（当前 `docs/v2.12-migration-guide.md`）已更新；与配对发布说明
       （rust-webx 2.9.0）无版本串冲突
 
 ## 3. 打 tag 并发布

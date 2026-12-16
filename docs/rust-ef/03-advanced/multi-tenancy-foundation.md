@@ -54,7 +54,7 @@ let ctx = Arc::new(Mutex::new(ctx));
 
 ```rust
 let mut ctx = DbContext::from_options(&options)?;
-// from_options() 已自动调用 discover_entities()，无需手动注册
+// from_options() 已按 context_key 自动发现实体，无需手动注册
 
 // 注册租户隔离过滤器（tenant_id = 1）
 ctx.model().has_query_filter::<Blog>(

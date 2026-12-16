@@ -37,7 +37,7 @@ let expr = linq!(|b: Blog| b.rating > 5);
 
 ## 4. `ensure_created()` 找不到实体
 
-**原因**：实体没有注册。`DbContext::from_options()` 会自动发现 `#[derive(EntityType)]` 标注且 `context_key` 匹配的实体；未派生、`#[context]` 与当前 key 不一致，或手动构造 `ModelBuilder` 后未 `set::<T>()`，都会得到 `No entity types registered`。
+**原因**：实体没有注册。`DbContext::from_options()` 会自动发现 `#[derive(EntityType)]` 标注且 `context_key` 匹配的实体；未派生、`#[context]` 与当前 key 不一致、当前二进制完全没引用实体所在 crate（只建库的集成测试常见，见[自动注册说明](../02-quickstart/auto-registration.md)），或手动构造 `ModelBuilder` 后未 `set::<T>()`，都会得到 `No entity types registered`。
 
 ```rust
 // from_options 自动发现 + 应用 #[entity(T)] 配置

@@ -8,8 +8,8 @@ rust-ef 提供基于 `inventory` 的编译期自动注册机制，对齐 EFCore 
 |------|------|
 | `#[derive(EntityType)]` | 自动调用 `inventory::submit!` 注册 `EntityRegistration`（含 `meta_fn` 函数指针） |
 | `#[entity(T)]` | 属性宏，应用于 `impl IEntityTypeConfiguration<T>` 块，自动注册 `EntityConfigRegistration` |
-| `DbContext::from_options()` | **自动**调用 `discover_entities()`，发现所有注册的实体并应用配置 |
-| `DbContext::discover_entities()` | 运行时迭代 `inventory::iter`，填充实体元数据与 Fluent API 配置（幂等，可重复调用） |
+| `DbContext::from_options()` | 读取进程级 `MetadataCache`（首次按 `context_key` 构建）：发现所有注册的实体并应用配置 |
+| `DbContext::discover_entities()` | 已废弃的兼容入口（no-op，保留仅为向后兼容） |
 | `DbContext::ensure_created()` | 调用 `model_builder.build()` 应用所有 Fluent API 覆盖后建表 |
 
 ## 基本用法
@@ -134,7 +134,7 @@ let logs: Arc<DbContext> = scope.get_keyed("logs").unwrap();
 
 ### 过滤规则
 
-`discover_entities()` 按 `context_key` 过滤：
+实体发现按 `context_key` 过滤：
 
 | 实体的 `context_key` | DbContext 的 `context_key` | 是否注册到该 DbContext |
 |----------------------|---------------------------|----------------------|
@@ -189,7 +189,7 @@ ctx.save_changes().await?;
 
 ```rust
 // 1) 测试文件顶部引用一次实体 crate（不导入任何具体类型）
-use landlady_domain as _;
+use my_domain as _;
 ```
 
 ```rust
@@ -278,8 +278,8 @@ assert_eq!(blog_meta.table_name.as_ref(), "blogs_v2");
 
 ### 运行时
 
-1. `DbContext::from_options()` 自动调用 `discover_entities()`
-2. `discover_entities()` 按 `context_key` 过滤后，迭代 `EntityConfigRegistration` 应用配置，再迭代 `EntityRegistration` 填充元数据
+1. `DbContext::from_options()` 读取进程级 `MetadataCache`（按 `context_key` 缓存；首次构建时迭代 `inventory` 注册表）
+2. 构建时按 `context_key` 过滤，先迭代 `EntityConfigRegistration` 应用配置，再迭代 `EntityRegistration` 填充元数据
 3. `ctx.ensure_created()` 调用 `model_builder.build()` 应用所有 `EntityConfig` 覆盖
 4. `MigrationEngine` 使用应用覆盖后的 metas 创建表
 
