@@ -6,6 +6,7 @@ use super::history::{
     create_migration_history_table_sql, seed_insert_sql, split_sql_statements,
     MigrationHistoryEntry,
 };
+use super::schema_change::SchemaChange;
 use super::types::Migration;
 use crate::entity_snapshot::EntitySnapshot;
 use crate::error::{EFError, EFResult};
@@ -107,22 +108,28 @@ impl MigrationEngine {
         self.execute_script(provider, &sql).await
     }
 
-    /// Creates the full initial schema (tables, indexes and foreign keys) on an
-    /// **empty** database without touching `__ef_migrations_history`.
+    /// Idempotent code-first install: creates the full schema (tables, indexes
+    /// and foreign keys) for any model object missing from the database, and
+    /// leaves existing objects untouched.
     ///
     /// This is the history-free bootstrap path (EF Core's `EnsureCreated`
-    /// equivalent for the migration engine): unlike [`Self::apply`] it never
-    /// creates the history table and the generated script contains no history
-    /// `INSERT`. A code-first installer therefore does not have to filter the
-    /// generated script or drop the history table afterwards.
+    /// equivalent for the migration engine): it never creates the history table
+    /// and the generated script contains no history `INSERT`.
     ///
-    /// Semantics:
-    /// - the target database must be empty: `CREATE TABLE` is strict (not
-    ///   `IF NOT EXISTS`), so a non-empty schema fails loudly instead of
-    ///   silently mixing an old schema with the model;
-    /// - views are not created (same as [`Self::ensure_created`]);
-    /// - MySQL DDL is non-transactional (see [`Self::apply`]); a failure leaves
-    ///   partially created objects behind and reports the executed statements.
+    /// Safe to call on every startup — the live schema is introspected and
+    /// only missing objects are emitted:
+    /// - a fresh database gets the whole model (tables, indexes, foreign keys);
+    /// - an already-initialized database is left as is, and any entity/index/FK
+    ///   added to the model since the last run is created;
+    /// - existing tables are never altered — use [`Self::apply_pending`] /
+    ///   migrations for schema upgrades on existing tables;
+    /// - views are not created (same as [`Self::ensure_created`]).
+    ///
+    /// Providers that do not implement introspection fall back to the strict
+    /// empty-database semantics (`CREATE TABLE` fails loudly on a non-empty
+    /// schema). MySQL DDL is non-transactional (see [`Self::apply`]); a failure
+    /// leaves partially created objects behind and reports the executed
+    /// statements, and a retry skips whatever was already created.
     pub async fn bootstrap(
         &self,
         provider: &dyn IDatabaseProvider,
@@ -135,13 +142,73 @@ impl MigrationEngine {
         }
         let snapshot = self.create_snapshot("__bootstrap__", entity_types);
         let changes = self.initial_create_with_fks(&snapshot);
+        let changes = self.missing_schema_changes(provider, changes).await;
         let sql = self.generate_bootstrap_sql(&changes);
         self.execute_script(provider, &sql).await
     }
 
+    /// Keeps only the initial-create changes whose object does not already
+    /// exist in the live schema, so re-running `bootstrap` (or running it
+    /// after the model gains a new entity) is a no-op for existing objects.
+    async fn missing_schema_changes(
+        &self,
+        provider: &dyn IDatabaseProvider,
+        changes: Vec<SchemaChange>,
+    ) -> Vec<SchemaChange> {
+        let live = match provider.introspect().await {
+            Ok(live) => live,
+            // Third-party providers without introspection keep the strict
+            // empty-database behavior instead of failing bootstrap outright.
+            Err(_) => return changes,
+        };
+        if live.is_empty() {
+            return changes;
+        }
+        let by_name: std::collections::HashMap<&str, &crate::schema::DbTable> = live
+            .iter()
+            .map(|table| (table.name.as_str(), table))
+            .collect();
+        changes
+            .into_iter()
+            .filter(|change| match change {
+                SchemaChange::CreateTable { table, .. } => !by_name.contains_key(table.as_str()),
+                SchemaChange::CreateIndex { table, column, .. } => by_name
+                    .get(table.as_str())
+                    .is_none_or(|t| t.index(&Self::index_name(table, column)).is_none()),
+                SchemaChange::CreateDeclaredIndex { table, index } => by_name
+                    .get(table.as_str())
+                    .is_none_or(|t| t.index(&index.name).is_none()),
+                SchemaChange::AddForeignKey {
+                    table,
+                    column,
+                    referenced_table,
+                    ..
+                } => by_name.get(table.as_str()).is_none_or(|t| {
+                    t.foreign_key(std::slice::from_ref(column), referenced_table)
+                        .is_none()
+                }),
+                SchemaChange::AddCompositeForeignKey { table, foreign_key } => {
+                    by_name.get(table.as_str()).is_none_or(|t| {
+                        t.foreign_key(&foreign_key.columns, &foreign_key.referenced_table)
+                            .is_none()
+                    })
+                }
+                SchemaChange::AddCheck { table, check } => by_name
+                    .get(table.as_str())
+                    .is_none_or(|t| t.check(&check.name).is_none()),
+                SchemaChange::AlterTableOptions { table, .. }
+                | SchemaChange::AlterTableComment { table, .. } => {
+                    !by_name.contains_key(table.as_str())
+                }
+                _ => true,
+            })
+            .collect()
+    }
+
     /// Bootstraps the schema and inserts rows declared with
     /// [`crate::model_builder::EntityTypeBuilder::has_data`] — the
-    /// `bootstrap → seed` install path (EF-11).
+    /// `bootstrap → seed` install path (EF-11). Safe to call repeatedly: the
+    /// schema step skips existing objects and the seed inserts ignore conflicts.
     ///
     /// `seeds` is applied in slice order, so list principals before dependents
     /// when the schema enforces foreign keys (an empty database has no rows to

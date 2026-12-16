@@ -181,6 +181,25 @@ ctx.save_changes().await?;
 - 手动调用 `ctx.discover_entities()` 仍然兼容（幂等空操作），不是必需步骤
 - `ensure_created()` 通过 `model_builder.build()` 应用所有 Fluent API 与 `#[entity(T)]` 配置覆盖
 
+## 集成测试与未引用实体的二进制
+
+自动发现依赖链接期收集（`inventory`）：只有被当前二进制链接进来的 crate 里的实体才会出现在注册表中。普通业务代码/处理器引用了实体类型，所以生产二进制和业务测试都能自动发现。
+
+集成测试如果**只建库/查 schema、完全不引用实体所在 crate**，该 crate 不会进入链接，注册表为空。两种处理任选其一：
+
+```rust
+// 1) 测试文件顶部引用一次实体 crate（不导入任何具体类型）
+use landlady_domain as _;
+```
+
+```rust
+// 2) 或显式注册需要建表的实体
+let mut ctx = DbContext::from_options(&options)?;
+ctx.set::<House>();
+```
+
+更好的做法是让测试复用应用自己的上下文构造入口（应用层封装一个 `open_db()`），测试作者无需关心注册细节。漏掉时的报错信息会直接提示这两种做法。
+
 ## 调试技巧
 
 ### 检查注册的实体

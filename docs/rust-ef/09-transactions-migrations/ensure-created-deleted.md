@@ -19,7 +19,7 @@ ctx.ensure_created().await?;
 > `MigrationEngine::ensure_created(provider, entity_types)` 只执行建表 DDL，不碰种子数据。
 > 两层都不创建独立索引与外键。
 
-`ensure_created` 生成 `CREATE TABLE IF NOT EXISTS`（含列默认值、注释、计算列、CHECK 约束、MySQL 表选项），但**不生成独立的索引与外键**（与 SQLite 内联外键一样只出现在迁移脚本中）；`to_view` / `#[table(..., view)]` 映射的视图不参与建表。需要完整的 `UNIQUE` / 复合索引 / 外键约束时，使用空库安装路径 `ctx.bootstrap()`（history-free，见[迁移引擎与种子数据](migrations-seed.md)）或 `MigrationEngine::generate` + `apply`。
+`ensure_created` 生成 `CREATE TABLE IF NOT EXISTS`（含列默认值、注释、计算列、CHECK 约束、MySQL 表选项），但**不生成独立的索引与外键**（与 SQLite 内联外键一样只出现在迁移脚本中）；`to_view` / `#[table(..., view)]` 映射的视图不参与建表。需要完整的 `UNIQUE` / 复合索引 / 外键约束时，使用幂等的 `ctx.bootstrap()`（history-free，重复调用安全，见[迁移引擎与种子数据](migrations-seed.md)）或 `MigrationEngine::generate` + `apply`。
 
 ## EnsureDeleted
 
@@ -41,7 +41,7 @@ ctx.ensure_deleted().await?;
 
 | 实践 | 说明 |
 |------|------|
-| 调用前必须先 `set::<T>()` | 否则 `ensure_created` 不知道要建哪些表 |
+| 调用前必须先 `set::<T>()` | 不必：实体通过 `#[derive(EntityType)]` 自动发现；只有当前二进制未引用实体 crate 时才需要显式 `set::<T>()` |
 | 内存测试优先 | SQLite `:memory:` + `ensure_created` 是最快的集成测试方案 |
 
 下一节：[迁移引擎与种子数据](migrations-seed.md)

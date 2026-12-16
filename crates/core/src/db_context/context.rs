@@ -182,8 +182,8 @@ impl DbContext {
     ///
     /// Sources metas from `model_builder.build()`, which applies all Fluent
     /// API configurations and `#[entity(T)]` overrides. Entities are
-    /// discovered automatically via `#[derive(EntityType)]`; call
-    /// `discover_entities()` first, or use `set::<T>()` to register manually.
+    /// discovered automatically from `#[derive(EntityType)]`; call
+    /// `set::<T>()` to register an entity manually.
     pub async fn ensure_created(&self) -> EFResult<()> {
         let mut metas: Vec<EntityTypeMeta> = self.model_builder.build();
         if metas.is_empty() {
@@ -212,13 +212,16 @@ impl DbContext {
         Ok(())
     }
 
-    /// Bootstraps an empty database from the registered model and inserts the
-    /// rows declared with `has_data` (`bootstrap → seed`, EF-8/EF-11).
+    /// Creates the full schema (tables, indexes and foreign keys) for any
+    /// registered entity missing from the database, then inserts the rows
+    /// declared with `has_data` (`bootstrap → seed`, EF-8/EF-11).
     ///
-    /// Unlike [`Self::ensure_created`] this also creates indexes and foreign
-    /// keys, and it never creates or writes `__ef_migrations_history`. Use it
-    /// as the code-first install step for a fresh database; use
-    /// [`Self::migrate`] for later schema upgrades.
+    /// **Idempotent and safe to call on every startup**: the live schema is
+    /// introspected and only missing objects are created; existing tables keep
+    /// their data and structure, and entities/indexes added to the model later
+    /// are created on the next run. It never creates or writes
+    /// `__ef_migrations_history`. Use [`Self::migrate`] to alter existing
+    /// tables when the model changes.
     pub async fn bootstrap(&self) -> EFResult<()> {
         let mut metas: Vec<EntityTypeMeta> = self.model_builder.build();
         if metas.is_empty() {
@@ -275,7 +278,11 @@ impl DbContext {
     /// Actionable error for a context that discovered no entities.
     fn empty_model_error(&self, operation: &str) -> EFError {
         let mut message = format!(
-            "No entity types registered. Call ctx.set::<T>() or ctx.discover_entities() before {operation}()."
+            "No entity types are registered for this DbContext, so {operation}() has no model. \
+             Entities are discovered from the crates linked into this binary. If this binary \
+             does not reference your entity crate (common in integration tests that only touch \
+             the database), add `use <your_entity_crate> as _;` to it, or call ctx.set::<T>() \
+             before {operation}()."
         );
         if let Some(key) = &self.context_key {
             message.push_str(&format!(

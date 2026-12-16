@@ -1082,8 +1082,10 @@ enum UpScriptMode {
     /// `ensure_created`'s idempotent DDL: `CREATE TABLE IF NOT EXISTS`, no
     /// foreign keys/indexes, no history row.
     Idempotent,
-    /// History-free bootstrap: strict `CREATE TABLE`, SQLite inline foreign
-    /// keys, but **no** history row (the history table is never touched).
+    /// History-free bootstrap: strict `CREATE TABLE` (the engine filters out
+    /// objects that already exist, so only genuinely new tables are emitted),
+    /// SQLite inline foreign keys, but **no** history row (the history table is
+    /// never touched).
     Bootstrap,
 }
 

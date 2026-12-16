@@ -33,6 +33,21 @@ struct BootOrder {
     pub total: i64,
 }
 
+/// Same table as [`BootUser`] but with an index on `email`: used to model a
+/// later release adding an index to an existing table. Tagged with its own
+/// context key so the auto-discovery tests (default context) stay unaffected.
+#[derive(Debug, Clone, EntityType)]
+#[context("bootstrap-index-test")]
+#[table("boot_users")]
+struct BootUserIndexed {
+    #[primary_key]
+    #[auto_increment]
+    pub id: i32,
+    #[max_length(64)]
+    #[index]
+    pub email: String,
+}
+
 async fn table_names(provider: &dyn IDatabaseProvider) -> Vec<String> {
     let mut conn = provider.get_connection().await.expect("connection");
     let rows = conn
@@ -88,6 +103,110 @@ async fn bootstrap_creates_all_tables_without_creating_history() {
 }
 
 #[tokio::test]
+async fn bootstrap_is_idempotent_and_preserves_data() {
+    let provider = std::sync::Arc::new(rust_ef_sqlite::SqliteProvider::new_in_memory().unwrap());
+    let engine = MigrationEngine::new(MigrationDialect::Sqlite);
+    let metas = [BootUser::entity_meta(), BootOrder::entity_meta()];
+
+    engine
+        .bootstrap(&*provider, &metas)
+        .await
+        .expect("first bootstrap");
+
+    // Insert data between the two bootstrap runs: a restart must keep it.
+    let mut conn = provider.get_connection().await.unwrap();
+    conn.execute(
+        "INSERT INTO \"boot_users\" (\"email\") VALUES ('a@example.com')",
+        &[],
+    )
+    .await
+    .unwrap();
+    drop(conn);
+
+    engine
+        .bootstrap(&*provider, &metas)
+        .await
+        .expect("second bootstrap must be a no-op, not 'table already exists'");
+
+    let mut conn = provider.get_connection().await.unwrap();
+    let rows = conn
+        .query("SELECT COUNT(*) FROM \"boot_users\"", &[])
+        .await
+        .unwrap();
+    assert_eq!(i64::try_from(rows[0][0].clone()).unwrap(), 1);
+}
+
+#[tokio::test]
+async fn bootstrap_creates_objects_added_to_the_model_later() {
+    let provider = std::sync::Arc::new(rust_ef_sqlite::SqliteProvider::new_in_memory().unwrap());
+    let engine = MigrationEngine::new(MigrationDialect::Sqlite);
+
+    // First deploy: only BootUser exists in the model.
+    engine
+        .bootstrap(&*provider, &[BootUser::entity_meta()])
+        .await
+        .expect("first bootstrap");
+
+    // Next release adds BootOrder (and its foreign key + index).
+    engine
+        .bootstrap(
+            &*provider,
+            &[BootUser::entity_meta(), BootOrder::entity_meta()],
+        )
+        .await
+        .expect("bootstrap after the model gained a table");
+
+    let tables = table_names(&*provider).await;
+    assert!(
+        tables.iter().any(|t| t == "boot_orders"),
+        "the new table must be created: {tables:?}"
+    );
+
+    let mut conn = provider.get_connection().await.unwrap();
+    let ddl = conn
+        .query(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='boot_orders'",
+            &[],
+        )
+        .await
+        .unwrap();
+    let ddl = String::try_from(ddl[0][0].clone()).unwrap();
+    assert!(
+        ddl.contains("FOREIGN KEY"),
+        "the new table must carry its foreign key:\n{ddl}"
+    );
+}
+
+#[tokio::test]
+async fn bootstrap_adds_a_new_index_to_an_existing_table() {
+    let provider = std::sync::Arc::new(rust_ef_sqlite::SqliteProvider::new_in_memory().unwrap());
+    let engine = MigrationEngine::new(MigrationDialect::Sqlite);
+
+    engine
+        .bootstrap(&*provider, &[BootUser::entity_meta()])
+        .await
+        .expect("first bootstrap");
+
+    // A later model version indexes boot_users.email on the existing table.
+    engine
+        .bootstrap(&*provider, &[BootUserIndexed::entity_meta()])
+        .await
+        .expect("bootstrap with the new index");
+
+    let mut conn = provider.get_connection().await.unwrap();
+    let rows = conn
+        .query(
+            "SELECT name FROM sqlite_master WHERE type='index' AND name=?",
+            &[rust_ef::provider::DbValue::String(
+                MigrationEngine::index_name("boot_users", "email"),
+            )],
+        )
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1, "the index on the existing table must exist");
+}
+
+#[tokio::test]
 async fn bootstrap_does_not_record_a_migration_or_need_history() {
     let provider = std::sync::Arc::new(rust_ef_sqlite::SqliteProvider::new_in_memory().unwrap());
     let engine = MigrationEngine::new(MigrationDialect::Sqlite);
@@ -106,6 +225,29 @@ async fn bootstrap_does_not_record_a_migration_or_need_history() {
     assert!(
         applied.is_empty(),
         "bootstrap is not a migration: {applied:?}"
+    );
+}
+
+#[tokio::test]
+async fn empty_model_error_explains_how_to_register_entities() {
+    use rust_ef::db_context::{DbContext, DbContextOptionsBuilder};
+    use rust_ef_sqlite::DbContextOptionsBuilderExt as _;
+
+    let mut builder = DbContextOptionsBuilder::new();
+    builder.use_sqlite_in_memory();
+    // A keyed context matching no #[context("...")] entity has an empty model.
+    builder.context_key("no-entities-here");
+    let ctx = DbContext::from_options(&builder.build()).expect("context");
+
+    let err = ctx.bootstrap().await.expect_err("empty model must error");
+    let message = err.message();
+    assert!(
+        message.contains("set::<T>()"),
+        "error should point at the explicit registration API: {message}"
+    );
+    assert!(
+        !message.contains("discover_entities"),
+        "error must not suggest the no-op discover_entities(): {message}"
     );
 }
 

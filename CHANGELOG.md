@@ -9,6 +9,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.12.0] — 2026-12-16 — 启动建表一步到位：`bootstrap()` 幂等
+
+> 一句话：下游把 `bootstrap()` 放进服务启动路径后发现重复调用会报 "table already exists"，
+> 只能在业务里加哨兵表判断是否已初始化（模型新增表/索引后哨兵会漏建）。2.12 让
+> `bootstrap()` 先内省再只建缺失对象，启动时无条件调用即可。
+
+### Changed
+
+- **`DbContext::bootstrap()` / `MigrationEngine::bootstrap()` / `bootstrap_with_seed()` 幂等**：
+  执行前内省当前库，按对象（表、单列索引、声明索引、外键、CHECK）过滤已存在的项，只对缺失对象生成并执行 DDL。
+  - 新库：一次调用建全量 schema（表 + 索引 + 外键）并插入 `has_data` 种子；
+  - 重启：已存在的表与数据保持不变，重复调用为 no-op；无需业务维护哨兵表/安装标记表；
+  - 模型后续新增实体/索引：下次启动自动补齐；
+  - 已有表的列结构不会被修改（升级仍走 `migrate` / 迁移引擎）；
+  - 未实现 `introspect` 的第三方 provider 回退到旧的"空库严格建表"行为。
+- 文档：`migrations-seed.md` / `ensure-created-deleted.md` 更新幂等语义。
+
+### Fixed
+
+- **空模型报错不再建议无效的 `discover_entities()`**（该方法已是 no-op）：改为说明实体按链接期发现，
+  并给出集成测试只建库、不引用实体 crate 时的处理方式（`use <entity_crate> as _;` 或 `ctx.set::<T>()`）。
+- 文档：`auto-registration.md` 补充"只建库的集成测试不引用实体 crate 时注册表为空"的说明。
+
+---
+
 ## [Unreleased] — CI：同级 `rust-dix` 检出（无 crate 变更）
 
 > 一句话：`crates/core` 用 `path = "../rust-dix/crates/core"` 引用兄弟仓库，而 CI 只
