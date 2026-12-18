@@ -21,6 +21,41 @@ use std::collections::{BTreeMap, HashSet};
 /// Name rendered for the default (key-less) model partition.
 pub const DEFAULT_MODEL_NAME: &str = "default";
 
+/// Reserved context key marking an entity as a shared table (read-model / seed
+/// table) that may be referenced across model boundaries.
+///
+/// Entities declared with `#[shared]` register under this key; the partition
+/// validation derives its cross-model whitelist from their tables instead of
+/// requiring the caller to maintain a manual `HashSet<String>` of table names.
+pub const SHARED_MODEL_KEY: &str = "shared";
+
+/// Whether the entry belongs to the shared model.
+pub fn is_shared_entry(entry: &ModelEntry) -> bool {
+    entry.model == Some(SHARED_MODEL_KEY)
+}
+
+/// Derives the cross-model shared-table whitelist from the registered entries:
+/// every table owned by an entity marked [`SHARED_MODEL_KEY`] is allowlisted.
+///
+/// This replaces manually maintained table-name lists: shared entities are
+/// declared with `#[shared]` (context key [`SHARED_MODEL_KEY`]) and the
+/// partition validation picks up their tables automatically.
+pub fn derive_shared_tables(entries: &[ModelEntry]) -> HashSet<String> {
+    entries
+        .iter()
+        .filter(|entry| is_shared_entry(entry))
+        .map(|entry| entry.meta.table_name.to_string())
+        .collect()
+}
+
+/// Registration-based wrapper: derives the shared-table whitelist from the
+/// registrations.
+pub fn derive_shared_tables_from_registrations(
+    registrations: &[EntityRegistration],
+) -> HashSet<String> {
+    derive_shared_tables(&entries_from_registrations(registrations))
+}
+
 /// One entity entry paired with its owning model partition.
 ///
 /// The analysis functions operate on this shape so they stay testable without
@@ -246,6 +281,30 @@ pub fn require_partition_isolated(
     require_entries_isolated(&entries, shared_tables)
 }
 
+/// Validates partition references with the shared-table whitelist derived
+/// automatically from the registrations (see [`derive_shared_tables`]).
+///
+/// Callers do not pass table names manually: shared entities are declared with
+/// `#[shared]` and their tables are allowlisted for cross-model references.
+pub fn validate_partition_references_auto(
+    registrations: &[EntityRegistration],
+) -> Vec<PartitionViolation> {
+    let entries = entries_from_registrations(registrations);
+    let shared = derive_shared_tables(&entries);
+    validate_entries(&entries, &shared)
+}
+
+/// Validates partition isolation with the shared-table whitelist derived
+/// automatically from the registrations; returns the built models or an
+/// [`EFError::ModelValidation`] aggregating every violation.
+pub fn require_partition_isolated_auto(
+    registrations: &[EntityRegistration],
+) -> EFResult<Vec<ServiceModel>> {
+    let entries = entries_from_registrations(registrations);
+    let shared = derive_shared_tables(&entries);
+    require_entries_isolated(&entries, &shared)
+}
+
 /// Filters registrations to the requested model partition.
 ///
 /// `model = None` selects the default (key-less) model. An unknown model
@@ -396,6 +455,38 @@ mod tests {
             }
             other => panic!("expected ModelValidation, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn derive_shared_tables_collects_only_shared_entries() {
+        let entries = [
+            entry("Tenant", "tenants", Some(SHARED_MODEL_KEY), vec![], vec![]),
+            entry("Order", "orders", Some("center"), vec![], vec![]),
+        ];
+        let shared = derive_shared_tables(&entries);
+        assert_eq!(shared, HashSet::from(["tenants".to_string()]));
+    }
+
+    #[test]
+    fn auto_validation_allows_reference_to_derived_shared_table() {
+        let entries = vec![
+            entry("Tenant", "tenants", Some(SHARED_MODEL_KEY), vec![], vec![]),
+            entry("Member", "members", Some("im"), vec![fk("tenants")], vec![]),
+        ];
+        let shared = derive_shared_tables(&entries);
+        assert!(validate_entries(&entries, &shared).is_empty());
+    }
+
+    #[test]
+    fn auto_validation_still_reports_cross_model_violation() {
+        let entries = vec![
+            entry("Order", "orders", Some("center"), vec![], vec![]),
+            entry("Member", "members", Some("im"), vec![fk("orders")], vec![]),
+        ];
+        let shared = derive_shared_tables(&entries);
+        let violations = validate_entries(&entries, &shared);
+        assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].target_table, "orders");
     }
 
     #[test]

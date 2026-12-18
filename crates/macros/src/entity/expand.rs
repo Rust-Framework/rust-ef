@@ -31,8 +31,15 @@ pub fn expand_entity_type(input: TokenStream) -> TokenStream {
         None => (String::new(), false, None),
     };
     let is_keyless = has_attr(&input.attrs, "keyless");
-    let context_key_tokens = extract_context_key(&input.attrs)
-        .unwrap_or_else(|| quote::quote! { ::core::option::Option::None });
+    // `#[shared]` declares a shared table (read-model / seed table) that may be
+    // referenced across model boundaries; it registers under the reserved
+    // `shared` context key. It wins over an explicit `#[context(key)]`.
+    let context_key_tokens = if has_attr(&input.attrs, "shared") {
+        quote::quote! { ::core::option::Option::Some("shared") }
+    } else {
+        extract_context_key(&input.attrs)
+            .unwrap_or_else(|| quote::quote! { ::core::option::Option::None })
+    };
 
     let fields = match &input.data {
         Data::Struct(data) => match &data.fields {

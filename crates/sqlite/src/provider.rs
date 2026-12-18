@@ -5,6 +5,9 @@ use crate::pool_strategy::{
 use crate::sql_generator::SqliteSqlGenerator;
 use async_trait::async_trait;
 use rust_ef::error::{EFError, EFResult};
+use rust_ef::observability::{
+    AcquireOutcome, PoolMetricsRecorder, PoolMetricsSnapshot, PoolOptions,
+};
 use rust_ef::provider::{IDatabaseProvider, ISqlGenerator};
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,6 +24,8 @@ pub struct SqliteOptions {
     pub(crate) max_pool_size: u32,
     pub(crate) pool_acquire_timeout: Duration,
     pub(crate) foreign_keys: bool,
+    /// Unified connection-pool knobs.
+    pub(crate) pool: PoolOptions,
 }
 
 impl SqliteOptions {
@@ -30,6 +35,7 @@ impl SqliteOptions {
             max_pool_size: SQLITE_DEFAULT_POOL_SIZE,
             pool_acquire_timeout: SQLITE_DEFAULT_POOL_ACQUIRE_TIMEOUT,
             foreign_keys: false,
+            pool: PoolOptions::default(),
         }
     }
 
@@ -62,11 +68,20 @@ impl SqliteOptions {
         self.pool_acquire_timeout = timeout;
         self
     }
+
+    /// Accesses the unified pool options for min-idle, timeouts and validation
+    /// settings. Connection lifetime/eviction are not exposed by the r2d2
+    /// version this provider targets and are ignored.
+    pub fn pool_options(&mut self) -> &mut PoolOptions {
+        &mut self.pool
+    }
 }
 
 pub struct SqliteProvider {
     inner: SqliteProviderInner,
     acquire_timeout: Duration,
+    recorder: Arc<PoolMetricsRecorder>,
+    max_connections: u32,
     #[cfg(feature = "tracing")]
     slow_query_threshold_ms: std::sync::atomic::AtomicU64,
 }
@@ -96,55 +111,60 @@ impl SqliteProvider {
     /// keeps the default pool. `:memory:` is rejected: each connection would
     /// get its own isolated database.
     pub fn new_with_pool(path: impl AsRef<std::path::Path>, max_size: u32) -> EFResult<Self> {
-        Self::build_pool(
-            path.as_ref(),
-            max_size,
-            SQLITE_DEFAULT_POOL_ACQUIRE_TIMEOUT,
-            false,
-        )
+        let mut options = SqliteOptions::new(path.as_ref().to_string_lossy().into_owned());
+        options.max_pool_size = max_size;
+        Self::build_pool(&options)
     }
 
     /// Creates a file-based provider from [`SqliteOptions`].
     pub(crate) fn new_with_options(options: &SqliteOptions) -> EFResult<Self> {
-        Self::build_pool(
-            std::path::Path::new(&options.path),
-            options.max_pool_size,
-            options.pool_acquire_timeout,
-            options.foreign_keys,
-        )
+        Self::build_pool(options)
     }
 
-    fn build_pool(
-        path: &std::path::Path,
-        max_size: u32,
-        acquire_timeout: Duration,
-        foreign_keys: bool,
-    ) -> EFResult<Self> {
+    fn build_pool(options: &SqliteOptions) -> EFResult<Self> {
+        let path = std::path::Path::new(&options.path);
         if path == std::path::Path::new(":memory:") {
             return Err(EFError::configuration(
                 "use_sqlite_with does not support :memory:; use use_sqlite_in_memory",
             ));
         }
-        if max_size == 0 {
+        let max = options
+            .pool
+            .max_connections
+            .unwrap_or(options.max_pool_size);
+        if max == 0 {
             return Err(EFError::configuration(
                 "SQLite pool max_size must be greater than 0",
             ));
         }
+        let acquire_timeout = options
+            .pool
+            .acquire_timeout
+            .unwrap_or(options.pool_acquire_timeout);
         if acquire_timeout.is_zero() {
             return Err(EFError::configuration(
                 "SQLite pool acquire timeout must be greater than 0",
             ));
         }
         let manager = SqliteConnectionManager::file(path);
-        let pool = r2d2::Pool::builder()
-            .max_size(max_size)
+        let mut builder = r2d2::Pool::builder()
+            .max_size(max)
             .connection_timeout(acquire_timeout)
-            .connection_customizer(Box::new(SqliteConnectionCustomizer { foreign_keys }))
+            .connection_customizer(Box::new(SqliteConnectionCustomizer {
+                foreign_keys: options.foreign_keys,
+            }))
+            .test_on_check_out(options.pool.test_before_acquire);
+        if options.pool.min_connections > 0 {
+            builder = builder.min_idle(Some(options.pool.min_connections));
+        }
+        let pool = builder
             .build(manager)
             .map_err(|e| EFError::connection(format!("SQLite pool creation failed: {}", e)))?;
         Ok(Self {
             inner: SqliteProviderInner::Pooled(pool),
             acquire_timeout,
+            recorder: PoolMetricsRecorder::new(),
+            max_connections: max,
             #[cfg(feature = "tracing")]
             slow_query_threshold_ms: std::sync::atomic::AtomicU64::new(0),
         })
@@ -176,6 +196,8 @@ impl SqliteProvider {
         Ok(Self {
             inner: SqliteProviderInner::Single(Arc::new(Mutex::new(conn))),
             acquire_timeout: SQLITE_DEFAULT_POOL_ACQUIRE_TIMEOUT,
+            recorder: PoolMetricsRecorder::new(),
+            max_connections: 1,
             #[cfg(feature = "tracing")]
             slow_query_threshold_ms: std::sync::atomic::AtomicU64::new(0),
         })
@@ -196,8 +218,28 @@ impl IDatabaseProvider for SqliteProvider {
 
     async fn get_connection(&self) -> EFResult<Box<dyn rust_ef::provider::IAsyncConnection>> {
         let _guard = rust_ef::observability::PoolAcquireGuard::new("SQLite");
+        let start = std::time::Instant::now();
         #[cfg_attr(not(feature = "tracing"), allow(unused_mut))]
-        let mut conn = self.inner.get_connection(self.acquire_timeout).await?;
+        let mut conn = match self
+            .inner
+            .get_connection(self.acquire_timeout, &self.recorder)
+            .await
+        {
+            Ok(conn) => {
+                self.recorder
+                    .record_acquire(AcquireOutcome::Success, start.elapsed());
+                conn
+            }
+            Err(e) => {
+                let outcome = if e.code() == rust_ef::error::EFErrorCode::ConnectionTimeout {
+                    AcquireOutcome::Timeout
+                } else {
+                    AcquireOutcome::Failure
+                };
+                self.recorder.record_acquire(outcome, start.elapsed());
+                return Err(e);
+            }
+        };
         #[cfg(feature = "tracing")]
         {
             let ms = self
@@ -226,6 +268,14 @@ impl IDatabaseProvider for SqliteProvider {
 
     async fn introspect(&self) -> EFResult<Vec<rust_ef::schema::DbTable>> {
         self.introspect_live().await
+    }
+
+    fn pool_metrics(&self) -> Option<PoolMetricsSnapshot> {
+        let (active, idle, waiting) = self.inner.pool_state()?;
+        Some(
+            self.recorder
+                .snapshot("SQLite", self.max_connections, active, idle, waiting),
+        )
     }
 
     #[cfg(feature = "tracing")]

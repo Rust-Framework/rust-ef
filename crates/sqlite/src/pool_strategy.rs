@@ -5,6 +5,7 @@
 use r2d2::CustomizeConnection;
 use rusqlite::Connection;
 use rust_ef::error::{EFError, EFResult};
+use rust_ef::observability::PoolMetricsRecorder;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -149,12 +150,14 @@ impl SqliteProviderInner {
     pub(crate) async fn get_connection(
         &self,
         timeout: Duration,
+        recorder: &Arc<PoolMetricsRecorder>,
     ) -> EFResult<Box<dyn rust_ef::provider::IAsyncConnection>> {
         match self {
             SqliteProviderInner::Pooled(pool) => {
                 let conn = acquire_pooled(pool, timeout).await?;
                 Ok(Box::new(crate::connection::SqliteConnection::new_pooled(
                     conn,
+                    Some(recorder),
                 )))
             }
             SqliteProviderInner::Single(conn) => Ok(Box::new(
@@ -182,6 +185,19 @@ impl SqliteProviderInner {
                     .map_err(|e| crate::sync_ops::map_sqlite_error_with_sql(e, Some(sql)))?;
                 Ok(())
             }
+        }
+    }
+
+    /// Returns the current pool gauges for the pooled strategy; `None` for the
+    /// single shared in-memory connection.
+    pub(crate) fn pool_state(&self) -> Option<(u32, u32, u32)> {
+        match self {
+            SqliteProviderInner::Pooled(pool) => {
+                let state = pool.state();
+                let active = state.connections.saturating_sub(state.idle_connections);
+                Some((active, state.idle_connections, 0))
+            }
+            SqliteProviderInner::Single(_) => None,
         }
     }
 

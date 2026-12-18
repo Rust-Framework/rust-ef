@@ -145,6 +145,18 @@ impl DbContextOptions {
         if let Some(threshold) = self.slow_query_threshold {
             provider.set_slow_query_threshold(threshold);
         }
+        #[cfg(feature = "tracing")]
+        if let Some(metrics) = provider.pool_metrics() {
+            tracing::info!(
+                target: "rust_ef::pool",
+                provider = metrics.provider,
+                max_connections = metrics.max_connections,
+                active = metrics.active,
+                idle = metrics.idle,
+                waiting = metrics.waiting,
+                "connection pool initialized"
+            );
+        }
         *guard = Some(Arc::clone(&provider));
         Ok(provider)
     }

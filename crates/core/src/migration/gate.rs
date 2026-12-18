@@ -115,10 +115,16 @@ impl MigrationGate {
         let mut reasons = Vec::new();
 
         // Minimum-version check: the required migration (or product version)
-        // must be recorded in the history table.
+        // must be recorded in the history table. A dotted product version is
+        // compared with semver-like `>=` semantics; any other value keeps the
+        // legacy exact match against the migration id / product version.
         if let Some(min_version) = &self.config.min_version {
             let satisfied = applied.iter().any(|entry| {
-                &entry.migration_id == min_version || &entry.product_version == min_version
+                super::version::min_version_satisfied(
+                    &entry.migration_id,
+                    &entry.product_version,
+                    min_version,
+                )
             });
             if !satisfied {
                 reasons.push(format!(

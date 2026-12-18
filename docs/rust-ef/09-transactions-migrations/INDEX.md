@@ -12,6 +12,7 @@
 | [在线迁移阶段与风险](migration-plan.md) | expand/migrate/contract 标注、静态风险识别、`--plan` 与 `--allow-risky`（E-03） |
 | [启动迁移门控](migration-gate.md) | 最小版本/漂移就绪门控、只读评估、无框架硬依赖（E-04） |
 | [事务 UnitOfWork 钩子](uow-hooks.md) | 提交后/回滚后钩子、同事务 outbox/inbox 边界（E-07） |
+| [连接池配置、指标与慢查询](connection-pool.md) | 统一 `PoolOptions`、低基数池指标、慢查询脱敏与容量公式（E-05） |
 | [红队审查记录](red-team-review.md) | 默认零行为、失败回滚、并发、CLI/API 兼容与已知缺口 |
 
 ## 下一步

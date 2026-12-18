@@ -3,6 +3,7 @@ use async_trait::async_trait;
 use r2d2::PooledConnection;
 use rust_ef::error::{EFError, EFResult};
 use rust_ef::migration::IMigrationLock;
+use rust_ef::observability::PoolMetricsRecorder;
 use rust_ef::provider::{DbValue, IAsyncConnection, IsolationLevel};
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
@@ -33,14 +34,19 @@ enum SqliteConnectionInner {
 
 pub struct SqliteConnection {
     inner: SqliteConnectionInner,
+    metrics: Option<Arc<PoolMetricsRecorder>>,
     #[cfg(feature = "tracing")]
     slow_query_threshold: Option<std::time::Duration>,
 }
 
 impl SqliteConnection {
-    pub(crate) fn new_pooled(conn: PooledConnection<SqliteConnectionManager>) -> Self {
+    pub(crate) fn new_pooled(
+        conn: PooledConnection<SqliteConnectionManager>,
+        metrics: Option<&Arc<PoolMetricsRecorder>>,
+    ) -> Self {
         Self {
             inner: SqliteConnectionInner::Pooled(StdMutex::new(Some(conn))),
+            metrics: metrics.cloned(),
             #[cfg(feature = "tracing")]
             slow_query_threshold: None,
         }
@@ -49,6 +55,7 @@ impl SqliteConnection {
     pub(crate) fn new_shared(conn: Arc<TokioMutex<rusqlite::Connection>>) -> Self {
         Self {
             inner: SqliteConnectionInner::Shared(conn),
+            metrics: None,
             #[cfg(feature = "tracing")]
             slow_query_threshold: None,
         }
@@ -69,7 +76,11 @@ impl SqliteConnection {
 #[async_trait]
 impl IAsyncConnection for SqliteConnection {
     async fn execute(&mut self, sql: &str, params: &[DbValue]) -> EFResult<u64> {
-        let _guard = rust_ef::observability::QueryGuard::new(sql, self.threshold());
+        let _guard = rust_ef::observability::QueryGuard::with_metrics(
+            sql,
+            self.threshold(),
+            self.metrics.as_ref(),
+        );
         match &self.inner {
             SqliteConnectionInner::Pooled(m) => {
                 let conn = {
@@ -99,7 +110,11 @@ impl IAsyncConnection for SqliteConnection {
     }
 
     async fn query(&mut self, sql: &str, params: &[DbValue]) -> EFResult<Vec<Vec<DbValue>>> {
-        let _guard = rust_ef::observability::QueryGuard::new(sql, self.threshold());
+        let _guard = rust_ef::observability::QueryGuard::with_metrics(
+            sql,
+            self.threshold(),
+            self.metrics.as_ref(),
+        );
         match &self.inner {
             SqliteConnectionInner::Pooled(m) => {
                 let conn = {

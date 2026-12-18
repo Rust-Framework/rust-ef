@@ -1,7 +1,9 @@
 use async_trait::async_trait;
 use rust_ef::error::EFResult;
 use rust_ef::migration::IMigrationLock;
+use rust_ef::observability::PoolMetricsRecorder;
 use rust_ef::provider::{DbValue, IAsyncConnection, IsolationLevel};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio_postgres::types::ToSql;
 
@@ -9,14 +11,19 @@ use crate::error_map::map_pg_error;
 
 pub struct PostgresConnection {
     pub(crate) client: deadpool_postgres::Client,
+    metrics: Option<Arc<PoolMetricsRecorder>>,
     #[cfg(feature = "tracing")]
     slow_query_threshold: Option<std::time::Duration>,
 }
 
 impl PostgresConnection {
-    pub(crate) fn new(client: deadpool_postgres::Client) -> Self {
+    pub(crate) fn new(
+        client: deadpool_postgres::Client,
+        metrics: Option<&Arc<PoolMetricsRecorder>>,
+    ) -> Self {
         Self {
             client,
+            metrics: metrics.cloned(),
             #[cfg(feature = "tracing")]
             slow_query_threshold: None,
         }
@@ -37,7 +44,11 @@ impl PostgresConnection {
 #[async_trait]
 impl IAsyncConnection for PostgresConnection {
     async fn execute(&mut self, sql: &str, params: &[DbValue]) -> EFResult<u64> {
-        let _guard = rust_ef::observability::QueryGuard::new(sql, self.threshold());
+        let _guard = rust_ef::observability::QueryGuard::with_metrics(
+            sql,
+            self.threshold(),
+            self.metrics.as_ref(),
+        );
         let pgp = crate::type_conversion::db_values_to_pg_params(params);
         let refs: Vec<&(dyn ToSql + Sync)> = pgp
             .iter()
@@ -50,7 +61,11 @@ impl IAsyncConnection for PostgresConnection {
     }
 
     async fn query(&mut self, sql: &str, params: &[DbValue]) -> EFResult<Vec<Vec<DbValue>>> {
-        let _guard = rust_ef::observability::QueryGuard::new(sql, self.threshold());
+        let _guard = rust_ef::observability::QueryGuard::with_metrics(
+            sql,
+            self.threshold(),
+            self.metrics.as_ref(),
+        );
         let pgp = crate::type_conversion::db_values_to_pg_params(params);
         let refs: Vec<&(dyn ToSql + Sync)> = pgp
             .iter()

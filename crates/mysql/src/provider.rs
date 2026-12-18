@@ -2,11 +2,16 @@ use crate::sql_generator::MySqlSqlGenerator;
 use crate::tls::{tls_mode_from_connection_string, MySqlTlsMode};
 use async_trait::async_trait;
 use rust_ef::error::{EFError, EFResult};
+use rust_ef::observability::{
+    AcquireOutcome, PoolMetricsRecorder, PoolMetricsSnapshot, PoolOptions,
+};
 #[cfg(feature = "tracing")]
 use rust_ef::provider::IAsyncConnection;
 use rust_ef::provider::{IDatabaseProvider, ISqlGenerator};
 use sqlx_core::raw_sql::raw_sql;
-use sqlx_mysql::{MySqlConnectOptions, MySqlPool};
+use sqlx_mysql::{MySqlConnectOptions, MySqlPool, MySqlPoolOptions};
+use std::sync::Arc;
+use std::time::Instant;
 
 /// Options for a MySQL provider.
 ///
@@ -20,6 +25,8 @@ pub struct MySqlOptions {
     /// Explicit override; `None` means "the connection string decides, else
     /// `Required`" (secure by default).
     pub(crate) tls: Option<MySqlTlsMode>,
+    /// Unified connection-pool knobs.
+    pub(crate) pool: PoolOptions,
 }
 
 impl MySqlOptions {
@@ -28,6 +35,7 @@ impl MySqlOptions {
             connection_string: connection_string.into(),
             max_pool_size: None,
             tls: None,
+            pool: PoolOptions::default(),
         }
     }
 
@@ -35,6 +43,12 @@ impl MySqlOptions {
     pub fn max_pool_size(&mut self, max_pool_size: u32) -> &mut Self {
         self.max_pool_size = Some(max_pool_size);
         self
+    }
+
+    /// Accesses the unified pool options for min-idle, timeouts, eviction and
+    /// validation settings.
+    pub fn pool_options(&mut self) -> &mut PoolOptions {
+        &mut self.pool
     }
 
     /// Overrides the TLS mode (wins over `ssl-mode` in the connection string).
@@ -58,8 +72,43 @@ impl MySqlOptions {
     }
 }
 
+/// Builds a configured sqlx pool from the unified pool options. The legacy
+/// `max_pool_size` still wins when set; `None` leaves the sqlx default.
+pub(crate) fn build_pool(
+    connect_opts: MySqlConnectOptions,
+    options: &MySqlOptions,
+) -> EFResult<(MySqlPool, u32)> {
+    let max = options.pool.max_connections.or(options.max_pool_size);
+    if let Some(max) = max {
+        if max == 0 {
+            return Err(EFError::configuration(
+                "MySQL pool max size must be greater than 0",
+            ));
+        }
+    }
+    let mut pool_options = MySqlPoolOptions::new();
+    if let Some(max) = max {
+        pool_options = pool_options.max_connections(max);
+    }
+    pool_options = pool_options.min_connections(options.pool.min_connections);
+    if let Some(timeout) = options.pool.acquire_timeout {
+        pool_options = pool_options.acquire_timeout(timeout);
+    }
+    if let Some(idle) = options.pool.idle_timeout {
+        pool_options = pool_options.idle_timeout(idle);
+    }
+    if let Some(lifetime) = options.pool.max_lifetime {
+        pool_options = pool_options.max_lifetime(lifetime);
+    }
+    pool_options = pool_options.test_before_acquire(options.pool.test_before_acquire);
+    let pool = pool_options.connect_lazy_with(connect_opts);
+    Ok((pool, max.unwrap_or(10)))
+}
+
 pub struct MySqlProvider {
     pool: MySqlPool,
+    recorder: Arc<PoolMetricsRecorder>,
+    max_connections: u32,
     #[cfg(feature = "tracing")]
     slow_query_threshold_ms: std::sync::atomic::AtomicU64,
 }
@@ -85,8 +134,14 @@ impl MySqlProvider {
     }
 
     pub fn from_pool(pool: MySqlPool) -> Self {
+        Self::from_pool_with_capacity(pool, 10)
+    }
+
+    pub(crate) fn from_pool_with_capacity(pool: MySqlPool, max_connections: u32) -> Self {
         Self {
             pool,
+            recorder: PoolMetricsRecorder::new(),
+            max_connections,
             #[cfg(feature = "tracing")]
             slow_query_threshold_ms: std::sync::atomic::AtomicU64::new(0),
         }
@@ -116,15 +171,21 @@ impl MySqlProvider {
     /// [`MySqlProvider::new`]. For plaintext (local dev), use
     /// [`MySqlProvider::new_insecure`].
     pub async fn new_with_tls(connection_string: &str, tls: MySqlTlsMode) -> EFResult<Self> {
-        let mut options: MySqlConnectOptions = connection_string
+        let connect_opts: MySqlConnectOptions = connection_string
             .parse()
             .map_err(|e| EFError::connection(format!("MySQL URL parse: {}", e)))?;
-        options = options.ssl_mode(tls.into());
-        let pool = MySqlPool::connect_with(options)
-            .await
-            .map_err(|e| EFError::connection(format!("MySQL connection failed: {}", e)))?;
+        let connect_opts = connect_opts.ssl_mode(tls.into());
+        let options = MySqlOptions {
+            connection_string: connection_string.to_string(),
+            max_pool_size: None,
+            tls: Some(tls),
+            pool: PoolOptions::default(),
+        };
+        let (pool, max_connections) = build_pool(connect_opts, &options)?;
         Ok(Self {
             pool,
+            recorder: PoolMetricsRecorder::new(),
+            max_connections,
             #[cfg(feature = "tracing")]
             slow_query_threshold_ms: std::sync::atomic::AtomicU64::new(0),
         })
@@ -134,13 +195,21 @@ impl MySqlProvider {
     ///
     /// See [`MySqlProvider::new_with_tls`] for TLS mode details.
     pub fn new_lazy_with_tls(connection_string: &str, tls: MySqlTlsMode) -> EFResult<Self> {
-        let mut options: MySqlConnectOptions = connection_string
+        let connect_opts: MySqlConnectOptions = connection_string
             .parse()
             .map_err(|e| EFError::connection(format!("MySQL URL parse: {}", e)))?;
-        options = options.ssl_mode(tls.into());
-        let pool = MySqlPool::connect_lazy_with(options);
+        let connect_opts = connect_opts.ssl_mode(tls.into());
+        let options = MySqlOptions {
+            connection_string: connection_string.to_string(),
+            max_pool_size: None,
+            tls: Some(tls),
+            pool: PoolOptions::default(),
+        };
+        let (pool, max_connections) = build_pool(connect_opts, &options)?;
         Ok(Self {
             pool,
+            recorder: PoolMetricsRecorder::new(),
+            max_connections,
             #[cfg(feature = "tracing")]
             slow_query_threshold_ms: std::sync::atomic::AtomicU64::new(0),
         })
@@ -155,13 +224,32 @@ impl IDatabaseProvider for MySqlProvider {
 
     async fn get_connection(&self) -> EFResult<Box<dyn rust_ef::provider::IAsyncConnection>> {
         let _guard = rust_ef::observability::PoolAcquireGuard::new("MySQL");
-        let conn = self
-            .pool
-            .acquire()
-            .await
-            .map_err(|e| EFError::connection(format!("Pool acquire failed: {}", e)))?;
+        let start = Instant::now();
+        let conn = match self.pool.acquire().await {
+            Ok(conn) => {
+                self.recorder
+                    .record_acquire(AcquireOutcome::Success, start.elapsed());
+                conn
+            }
+            Err(e) => {
+                let outcome = if matches!(&e, sqlx_core::error::Error::PoolTimedOut) {
+                    AcquireOutcome::Timeout
+                } else {
+                    AcquireOutcome::Failure
+                };
+                self.recorder.record_acquire(outcome, start.elapsed());
+                return Err(crate::error_map::map_sqlx_error(
+                    e,
+                    "Pool acquire failed",
+                    "",
+                ));
+            }
+        };
         #[cfg_attr(not(feature = "tracing"), allow(unused_mut))]
-        let mut conn = Box::new(crate::connection::MySqlConnection::new(conn));
+        let mut conn = Box::new(crate::connection::MySqlConnection::new(
+            conn,
+            Some(&self.recorder),
+        ));
         #[cfg(feature = "tracing")]
         {
             let ms = self
@@ -194,6 +282,18 @@ impl IDatabaseProvider for MySqlProvider {
 
     async fn introspect(&self) -> EFResult<Vec<rust_ef::schema::DbTable>> {
         crate::introspection::introspect_mysql_pool(&self.pool).await
+    }
+
+    fn pool_metrics(&self) -> Option<PoolMetricsSnapshot> {
+        let size = self.pool.size();
+        let idle = self.pool.num_idle() as u32;
+        Some(self.recorder.snapshot(
+            "MySQL",
+            self.max_connections,
+            size.saturating_sub(idle),
+            idle,
+            0,
+        ))
     }
 
     #[cfg(feature = "tracing")]

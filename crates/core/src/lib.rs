@@ -92,15 +92,18 @@ pub mod prelude {
     pub use crate::metadata::NavigationMeta;
     pub use crate::metadata::PropertyMeta;
     pub use crate::migration::{
-        IReadinessProbe, MigrationGate, MigrationGateConfig, MigrationGateReport, MigrationPhase,
-        MigrationPlan, MigrationRisk, RiskKind, RiskSeverity,
+        min_version_satisfied, parse_version, IReadinessProbe, MigrationGate, MigrationGateConfig,
+        MigrationGateReport, MigrationPhase, MigrationPlan, MigrationRisk, RiskKind, RiskSeverity,
     };
     pub use crate::model_builder::{
         EntityTypeBuilder, IEntityTypeConfiguration, ModelBuilder, PropertyBuilder,
     };
     pub use crate::model_partition::{
-        build_models, metas_for_model, require_partition_isolated, validate_partition_references,
-        ModelEntry, PartitionViolation, ServiceModel,
+        build_models, derive_shared_tables, derive_shared_tables_from_registrations,
+        is_shared_entry, metas_for_model, require_partition_isolated,
+        require_partition_isolated_auto, validate_partition_references,
+        validate_partition_references_auto, ModelEntry, PartitionViolation, ServiceModel,
+        SHARED_MODEL_KEY,
     };
     pub use crate::provider::DbValue;
     pub use crate::provider::IDatabaseProvider;

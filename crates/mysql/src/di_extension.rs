@@ -76,18 +76,13 @@ impl DbContextOptionsBuilderExt for rust_ef::db_context::DbContextOptionsBuilder
                 // Explicit `ssl-mode` in the URL wins; without one the provider
                 // enforces TLS instead of sqlx's permissive `Preferred` default.
                 let connect_opts = connect_opts.ssl_mode(options.resolved_tls_mode().into());
-                let mut pool_options = MySqlPoolOptions::new();
-                if let Some(max) = options.max_pool_size {
-                    if max == 0 {
-                        return Err(rust_ef::error::EFError::configuration(
-                            "MySQL pool max size must be greater than 0",
-                        ));
-                    }
-                    pool_options = pool_options.max_connections(max);
-                }
-                let pool = pool_options.connect_lazy_with(connect_opts);
-                Ok(Arc::new(crate::provider::MySqlProvider::from_pool(pool))
-                    as Arc<dyn IDatabaseProvider>)
+                let (pool, max_connections) = crate::provider::build_pool(connect_opts, &options)?;
+                Ok(
+                    Arc::new(crate::provider::MySqlProvider::from_pool_with_capacity(
+                        pool,
+                        max_connections,
+                    )) as Arc<dyn IDatabaseProvider>,
+                )
             }),
         )
     }

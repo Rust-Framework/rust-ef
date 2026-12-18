@@ -27,6 +27,7 @@ mod schema_change;
 mod snapshot;
 mod snapshot_io;
 mod types;
+mod version;
 
 pub use capabilities::{capabilities as provider_capabilities, ProviderCapabilities, SupportLevel};
 pub use dialect::MigrationDialect;
@@ -55,3 +56,4 @@ pub use types::{
     Migration, ModelSnapshot, SnapshotCheck, SnapshotColumn, SnapshotEntityType,
     SnapshotForeignKey, SnapshotIndex, SnapshotIndexColumn, SnapshotTableOptions,
 };
+pub use version::{compare_version, min_version_satisfied, parse_version, PreRelease, Version};

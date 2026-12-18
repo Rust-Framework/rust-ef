@@ -56,18 +56,7 @@ impl DbContextOptionsBuilderExt for rust_ef::db_context::DbContextOptionsBuilder
             Arc::new(move |_cs: &str| {
                 let mut options = PostgresOptions::new(&cs_for_factory);
                 configure(&mut options);
-                let pool_size = options.pool_size.unwrap_or(5);
-                let provider = match options.tls.clone() {
-                    Some(tls) => crate::provider::PostgresProvider::new_with_tls(
-                        &options.connection_string,
-                        pool_size,
-                        tls,
-                    )?,
-                    None => crate::provider::PostgresProvider::new(
-                        &options.connection_string,
-                        pool_size,
-                    )?,
-                };
+                let provider = crate::provider::PostgresProvider::new_with_options(options)?;
                 Ok(Arc::new(provider) as Arc<dyn IDatabaseProvider>)
             }),
         )

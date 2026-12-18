@@ -118,6 +118,22 @@ pub struct LogEntry {
 
 配合 `#[entity(T, "key")]` 配置和 `add_dbcontext_keyed` 使用，详见 [多数据库 Keyed 注册与读写分离](../10-di-interceptors/keyed-databases.md)。
 
+### `#[shared]`
+
+把实体标记为共享表（读模型/种子表），可被其他服务模型引用而不视为跨边界耦合。实体登记到保留上下文键 `shared`；分区校验自动从这类实体推导跨模型白名单，无需手工维护表名集合。`#[shared]` 优先于显式 `#[context(key)]`。
+
+```rust
+#[derive(Debug, Clone, EntityType)]
+#[shared]
+#[table("tenants")]
+pub struct Tenant {
+    #[primary_key]
+    pub id: i32,
+}
+```
+
+详见 [模型分区与按服务迁移](../09-transactions-migrations/model-partition.md)。
+
 ## 表级与列级配置（对齐 EFCore）
 
 ### 表级

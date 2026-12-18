@@ -1,17 +1,20 @@
 use async_trait::async_trait;
 use rust_ef::error::{EFError, EFResult};
 use rust_ef::migration::IMigrationLock;
+use rust_ef::observability::PoolMetricsRecorder;
 use rust_ef::provider::{DbValue, IAsyncConnection, IsolationLevel};
 use sqlx_core::executor::Executor;
 use sqlx_core::raw_sql::raw_sql;
 use sqlx_core::row::Row;
 use sqlx_mysql::MySql;
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::error_map::map_sqlx_error;
 
 pub struct MySqlConnection {
     conn: Option<sqlx_core::pool::PoolConnection<MySql>>,
+    metrics: Option<Arc<PoolMetricsRecorder>>,
     #[cfg(feature = "tracing")]
     slow_query_threshold: Option<std::time::Duration>,
 }
@@ -26,9 +29,13 @@ fn isolation_sql(level: IsolationLevel) -> &'static str {
 }
 
 impl MySqlConnection {
-    pub(crate) fn new(conn: sqlx_core::pool::PoolConnection<MySql>) -> Self {
+    pub(crate) fn new(
+        conn: sqlx_core::pool::PoolConnection<MySql>,
+        metrics: Option<&Arc<PoolMetricsRecorder>>,
+    ) -> Self {
         Self {
             conn: Some(conn),
+            metrics: metrics.cloned(),
             #[cfg(feature = "tracing")]
             slow_query_threshold: None,
         }
@@ -51,7 +58,11 @@ impl MySqlConnection {
     /// prepared-statement protocol (MySQL error 1295), so they must use
     /// `raw_sql` instead of `sqlx::query`.
     async fn execute_raw(&mut self, sql: &str) -> EFResult<u64> {
-        let _guard = rust_ef::observability::QueryGuard::new(sql, self.threshold());
+        let _guard = rust_ef::observability::QueryGuard::with_metrics(
+            sql,
+            self.threshold(),
+            self.metrics.as_ref(),
+        );
         let conn = self
             .conn
             .as_mut()
@@ -136,7 +147,11 @@ impl IMigrationLock for MySqlConnection {
 #[async_trait]
 impl IAsyncConnection for MySqlConnection {
     async fn execute(&mut self, sql: &str, params: &[DbValue]) -> EFResult<u64> {
-        let _guard = rust_ef::observability::QueryGuard::new(sql, self.threshold());
+        let _guard = rust_ef::observability::QueryGuard::with_metrics(
+            sql,
+            self.threshold(),
+            self.metrics.as_ref(),
+        );
         let conn = self
             .conn
             .as_mut()
@@ -149,7 +164,11 @@ impl IAsyncConnection for MySqlConnection {
     }
 
     async fn query(&mut self, sql: &str, params: &[DbValue]) -> EFResult<Vec<Vec<DbValue>>> {
-        let _guard = rust_ef::observability::QueryGuard::new(sql, self.threshold());
+        let _guard = rust_ef::observability::QueryGuard::with_metrics(
+            sql,
+            self.threshold(),
+            self.metrics.as_ref(),
+        );
         let conn = self
             .conn
             .as_mut()

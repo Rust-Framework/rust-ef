@@ -314,4 +314,11 @@ pub trait IDatabaseProvider: Send + Sync {
     /// store the threshold and pass it to connections on acquisition.
     #[cfg(feature = "tracing")]
     fn set_slow_query_threshold(&self, _threshold: std::time::Duration) {}
+
+    /// Returns a snapshot of the pool's gauges and counters, if the provider
+    /// exposes a pooled connection. The default returns `None` for providers
+    /// without a pool. Labels are limited to the static provider name.
+    fn pool_metrics(&self) -> Option<crate::observability::PoolMetricsSnapshot> {
+        None
+    }
 }

@@ -9,6 +9,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased] — E-05 连接池配置/指标/慢查询 + E-01/E-04 遗留修正
+
+> 一句话：统一各 provider 的连接池配置旋钮，补齐低基数池指标与慢查询脱敏；打通共享表白名单的自动推导，并把启动门控的最小版本从等值匹配修正为语义化版本比较。未启用新能力时既有行为保持不变，公开结构体不加字段、枚举不加变体，不新增依赖/传输。
+
+### Added
+
+- **统一连接池配置与指标（E-05，R-14）**
+  - `observability::PoolOptions`：`max_connections` / `min_connections` / `acquire_timeout` / `idle_timeout` / `max_lifetime` / `test_before_acquire`，缺省对齐旧行为；MySQL / PostgreSQL / SQLite 各自映射到驱动池构建器，不支持的旋钮被驱动忽略。
+  - `observability::PoolMetricsSnapshot` / `PoolMetricsRecorder` / `AcquireOutcome` / `IPoolMetrics` / `NoopPoolMetrics`：`active` / `idle` / `waiting` / 获取次数 / 超时 / 失败 / 慢查询计数 / 末次获取延迟；标签只含静态 provider 名，保证低基数；未注入端口时默认 no-op。
+  - `IDatabaseProvider::pool_metrics()`：默认返回 `None`，有池 provider 输出当前快照；provider 构建完成后输出一条 `info` 启动摘要（provider、上限、活动、空闲、等待）。
+  - 慢查询经 `QueryGuard` 计时计数；日志中的字符串字面量替换为 `?`，超长截断 200 字符并追加 `…`，避免绑定值泄露。
+- **共享表白名单自动推导（E-01 遗留）**
+  - 实体 `#[shared]` 属性登记到保留上下文键 `shared`；`derive_shared_tables` / `derive_shared_tables_from_registrations` 从共享实体推导跨模型白名单，新增 `validate_partition_references_auto` / `require_partition_isolated_auto`，调用方不再手工传表名。原有显式白名单入口保留兼容。
+- **min_version 版本比较（E-04 遗留）**
+  - `migration::parse_version` / `compare_version` / `min_version_satisfied`：semver-like 解析与区间比较（`v` 前缀忽略、分量补零、正式 > 预发布、`+` 构建元数据忽略）；请求版本可解析时，已应用版本不可解析跳过且不误判满足；请求值不可解析时回退旧的等值匹配；空版本永不满足。
+
+### 兼容性
+
+- 公开 API 只加不改：未给既有公开结构体加字段、未给既有公开枚举加变体；新增类型与方法均为增量，既有 `match` 与默认迁移/启动/池行为不变。
+- 未配置池上限、未接入指标端口、未标记共享实体时，既有获取连接、迁移门控与分区校验路径行为保持原样。
+
+---
+
 ## [2.12.0] — 2026-12-16 — 启动建表一步到位：`bootstrap()` 幂等
 
 > 一句话：下游把 `bootstrap()` 放进服务启动路径后发现重复调用会报 "table already exists"，

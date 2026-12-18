@@ -77,6 +77,7 @@
   - [EnsureCreated 与 EnsureDeleted](./09-transactions-migrations/ensure-created-deleted.md)
   - [迁移引擎与种子数据](./09-transactions-migrations/migrations-seed.md)
   - [自动升级流程（下一次迭代加字段）](./09-transactions-migrations/auto-upgrade.md)
+  - [连接池配置、指标与慢查询](./09-transactions-migrations/connection-pool.md)
 
 - [第十章 DI 与拦截器](./10-di-interceptors/INDEX.md)
   - [rust-dix 集成与注册模式](./10-di-interceptors/di-registration.md)
