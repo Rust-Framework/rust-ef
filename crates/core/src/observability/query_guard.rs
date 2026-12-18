@@ -29,7 +29,7 @@ fn redact_query_sql(sql: &str) -> String {
     }
     if out.chars().count() > MAX_CHARS {
         out = out.chars().take(MAX_CHARS).collect();
-        out.push_str("…");
+        out.push('…');
     }
     out
 }
