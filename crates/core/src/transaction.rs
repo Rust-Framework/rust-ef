@@ -159,6 +159,16 @@ impl ITransaction for DbTransaction {
                 }
                 Err(e) => Err(e),
             };
+            match &result {
+                Ok(()) => {
+                    // After-commit hooks run only once the commit succeeded.
+                    let _ = this.session.drain_after_commit().await;
+                }
+                Err(_) => {
+                    // Commit did not happen: treat as a rollback for hooks.
+                    let _ = this.session.drain_after_rollback().await;
+                }
+            }
             this.session.clear().await;
             result
         })
@@ -183,6 +193,10 @@ impl ITransaction for DbTransaction {
                 }
                 Err(e) => Err(e),
             };
+            // After-rollback hooks run after the rollback (best effort even if
+            // the rollback itself failed; the connection is discarded either
+            // way).
+            let _ = this.session.drain_after_rollback().await;
             this.session.clear().await;
             result
         })

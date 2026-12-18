@@ -26,6 +26,7 @@ use crate::row::IRow;
 use crate::session::{Session, SessionConnection, SessionProvider};
 use crate::tracking::ChangeTracker;
 use crate::transaction::{DbTransaction, ITransaction};
+use crate::uow::{IUnitOfWork, TxnHook};
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::future::Future;
@@ -623,6 +624,65 @@ impl DbContext {
                 Err(e)
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Unit-of-work hooks (E-07): after-commit / after-rollback side effects
+// ---------------------------------------------------------------------------
+
+impl DbContext {
+    /// Registers a hook that runs after the active transaction commits
+    /// successfully.
+    ///
+    /// Database writes that must be atomic with the business change belong in
+    /// the tracked entity changes; this hook runs after the commit and is for
+    /// side effects such as publishing queued outbox messages to the broker.
+    pub fn register_after_commit(&mut self, hook: TxnHook) {
+        let mut guard = self
+            .session
+            .hooks()
+            .lock()
+            .expect("hook registry lock poisoned");
+        guard.push_after_commit(hook);
+    }
+
+    /// Registers a hook that runs after the active transaction rolls back.
+    pub fn register_after_rollback(&mut self, hook: TxnHook) {
+        let mut guard = self
+            .session
+            .hooks()
+            .lock()
+            .expect("hook registry lock poisoned");
+        guard.push_after_rollback(hook);
+    }
+
+    /// Convenience: registers an after-commit hook from a closure returning a
+    /// pinned future.
+    pub fn on_committed<F>(&mut self, hook: F)
+    where
+        F: FnOnce() -> Pin<Box<dyn Future<Output = EFResult<()>> + Send>> + Send + 'static,
+    {
+        self.register_after_commit(Box::new(hook));
+    }
+
+    /// Convenience: registers an after-rollback hook from a closure returning a
+    /// pinned future.
+    pub fn on_rollback<F>(&mut self, hook: F)
+    where
+        F: FnOnce() -> Pin<Box<dyn Future<Output = EFResult<()>> + Send>> + Send + 'static,
+    {
+        self.register_after_rollback(Box::new(hook));
+    }
+}
+
+impl IUnitOfWork for DbContext {
+    fn on_committed(&mut self, hook: TxnHook) {
+        self.register_after_commit(hook);
+    }
+
+    fn on_rollback(&mut self, hook: TxnHook) {
+        self.register_after_rollback(hook);
     }
 }
 

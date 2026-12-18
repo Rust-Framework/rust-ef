@@ -18,6 +18,7 @@ use crate::migration::MigrationDialect;
 use crate::provider::{
     DbValue, IAsyncConnection, IDatabaseProvider, ISqlGenerator, IsolationLevel,
 };
+use crate::uow::{new_shared_hooks, SharedTxnHooks};
 
 /// The connection slot shared by the transaction handle and every
 /// [`SessionConnection`] clone.
@@ -69,6 +70,8 @@ impl Drop for SharedTxn {
 pub(crate) struct Session {
     write: Arc<dyn IDatabaseProvider>,
     txn: Mutex<Option<Arc<SharedTxn>>>,
+    /// Post-commit / post-rollback hooks for the active unit of work.
+    hooks: SharedTxnHooks,
 }
 
 impl Session {
@@ -76,7 +79,31 @@ impl Session {
         Self {
             write,
             txn: Mutex::new(None),
+            hooks: new_shared_hooks(),
         }
+    }
+
+    /// Shared hook registry for this session.
+    pub(crate) fn hooks(&self) -> &SharedTxnHooks {
+        &self.hooks
+    }
+
+    /// Runs after-commit hooks after a successful commit.
+    pub(crate) async fn drain_after_commit(&self) -> EFResult<()> {
+        let mut registry = {
+            let mut guard = self.hooks.lock().expect("hook registry lock poisoned");
+            std::mem::take(&mut *guard)
+        };
+        registry.drain_after_commit().await
+    }
+
+    /// Runs after-rollback hooks after a rollback.
+    pub(crate) async fn drain_after_rollback(&self) -> EFResult<()> {
+        let mut registry = {
+            let mut guard = self.hooks.lock().expect("hook registry lock poisoned");
+            std::mem::take(&mut *guard)
+        };
+        registry.drain_after_rollback().await
     }
 
     /// Opens a connection from the write pool, begins a transaction on it and

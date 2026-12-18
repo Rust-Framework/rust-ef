@@ -43,6 +43,7 @@ pub mod metadata;
 pub(crate) mod metadata_cache;
 pub mod migration;
 pub mod model_builder;
+pub mod model_partition;
 pub mod navigation_loader;
 pub mod observability;
 pub mod provider;
@@ -54,6 +55,7 @@ pub mod schema;
 pub(crate) mod session;
 pub mod tracking;
 pub mod transaction;
+pub mod uow;
 
 pub use async_trait;
 
@@ -89,8 +91,16 @@ pub mod prelude {
     pub use crate::metadata::EntityTypeMeta;
     pub use crate::metadata::NavigationMeta;
     pub use crate::metadata::PropertyMeta;
+    pub use crate::migration::{
+        IReadinessProbe, MigrationGate, MigrationGateConfig, MigrationGateReport, MigrationPhase,
+        MigrationPlan, MigrationRisk, RiskKind, RiskSeverity,
+    };
     pub use crate::model_builder::{
         EntityTypeBuilder, IEntityTypeConfiguration, ModelBuilder, PropertyBuilder,
+    };
+    pub use crate::model_partition::{
+        build_models, metas_for_model, require_partition_isolated, validate_partition_references,
+        ModelEntry, PartitionViolation, ServiceModel,
     };
     pub use crate::provider::DbValue;
     pub use crate::provider::IDatabaseProvider;
@@ -104,6 +114,7 @@ pub mod prelude {
     pub use crate::row::{materialize_rows, IRow};
     pub use crate::tracking::ChangeTracker;
     pub use crate::transaction::{DbTransaction, ITransaction};
+    pub use crate::uow::{IUnitOfWork, TxnHook, TxnHookRegistry};
     pub use rust_ef_macros::column;
     pub use rust_ef_macros::entity;
     pub use rust_ef_macros::linq;

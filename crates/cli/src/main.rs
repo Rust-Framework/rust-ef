@@ -5,8 +5,9 @@ mod scaffold;
 use clap::{Parser, Subcommand};
 use rust_ef::error::{EFError, EFResult};
 use rust_ef::migration::{
-    parse_model_snapshot_json, provider_capabilities, MigrationDialect, MigrationEngine,
-    MigrationLockOptions, MigrationStore, ModelSnapshot, PRODUCT_VERSION,
+    parse_model_snapshot_json, plan_from_statements, provider_capabilities, MigrationDialect,
+    MigrationEngine, MigrationGate, MigrationGateConfig, MigrationLockOptions, MigrationPlan,
+    MigrationStore, ModelSnapshot, RiskSeverity, PRODUCT_VERSION,
 };
 use rust_ef::provider::IDatabaseProvider;
 use std::path::{Path, PathBuf};
@@ -49,9 +50,12 @@ enum MigrationCommands {
         #[arg(long, default_value = "Migrations")]
         dir: PathBuf,
         #[arg(long)]
-        snapshot: PathBuf,
+        snapshot: Option<PathBuf>,
         #[arg(long, value_enum, default_value = "sqlite")]
         dialect: DialectArg,
+        /// Service model partition the snapshot belongs to (e.g. center/im/agg).
+        #[arg(long)]
+        model: Option<String>,
     },
     /// Apply pending migrations from the migrations directory
     Apply {
@@ -64,6 +68,12 @@ enum MigrationCommands {
         /// Skip the migration advisory lock (test/development only).
         #[arg(long)]
         no_lock: bool,
+        /// Print the classified plan and risk report without applying anything.
+        #[arg(long)]
+        plan: bool,
+        /// Explicitly allow high-risk migrations that the plan would otherwise block.
+        #[arg(long)]
+        allow_risky: bool,
     },
     /// List migrations (local and applied)
     List {
@@ -111,11 +121,39 @@ enum MigrationCommands {
         /// Write the script to a file instead of stdout.
         #[arg(long)]
         out: Option<PathBuf>,
+        /// Service model partition the snapshot belongs to (diagnostic only).
+        #[arg(long)]
+        model: Option<String>,
     },
     /// Print the provider capability matrix.
     Capabilities {
         #[arg(long, value_enum, default_value = "all")]
         dialect: DdlDialectArg,
+    },
+    /// Evaluate the startup migration readiness gate (read-only; no schema change).
+    Gate {
+        #[arg(long)]
+        connection: String,
+        #[arg(long, value_enum, default_value = "auto")]
+        provider: ProviderArg,
+        /// Minimum required migration id or product version.
+        #[arg(long)]
+        min_version: Option<String>,
+        /// Allow model/live schema drift.
+        #[arg(long)]
+        allow_drift: bool,
+        /// Model snapshot used for the drift check.
+        #[arg(long)]
+        snapshot: Option<PathBuf>,
+    },
+    /// Compare the model snapshot against the live database and exit non-zero on drift.
+    DriftCheck {
+        #[arg(long)]
+        connection: String,
+        #[arg(long, value_enum, default_value = "auto")]
+        provider: ProviderArg,
+        #[arg(long)]
+        snapshot: PathBuf,
     },
 }
 
@@ -200,13 +238,16 @@ async fn main() -> Result<(), EFError> {
                 dir,
                 snapshot,
                 dialect,
-            } => cmd_add(&name, &dir, &snapshot, dialect),
+                model,
+            } => cmd_add(&name, &dir, snapshot.as_deref(), model.as_deref(), dialect),
             MigrationCommands::Apply {
                 connection,
                 provider,
                 dir,
                 no_lock,
-            } => cmd_apply(&connection, provider, &dir, no_lock).await,
+                plan,
+                allow_risky,
+            } => cmd_apply(&connection, provider, &dir, no_lock, plan, allow_risky).await,
             MigrationCommands::List {
                 connection,
                 provider,
@@ -228,8 +269,30 @@ async fn main() -> Result<(), EFError> {
                 snapshot,
                 dialect,
                 out,
-            } => cmd_ddl(&snapshot, dialect, out.as_deref()),
+                model,
+            } => cmd_ddl(&snapshot, dialect, out.as_deref(), model.as_deref()),
             MigrationCommands::Capabilities { dialect } => cmd_capabilities(dialect),
+            MigrationCommands::Gate {
+                connection,
+                provider,
+                min_version,
+                allow_drift,
+                snapshot,
+            } => {
+                cmd_gate(
+                    &connection,
+                    provider,
+                    min_version.as_deref(),
+                    allow_drift,
+                    snapshot.as_deref(),
+                )
+                .await
+            }
+            MigrationCommands::DriftCheck {
+                connection,
+                provider,
+                snapshot,
+            } => cmd_drift_check(&connection, provider, &snapshot).await,
         },
         Commands::Scaffold { command } => match command {
             ScaffoldCommands::DbContext {
@@ -254,12 +317,24 @@ async fn cmd_init(connection: &str, provider: ProviderArg) -> EFResult<()> {
 fn cmd_add(
     name: &str,
     dir: &PathBuf,
-    snapshot_path: &PathBuf,
+    snapshot_path: Option<&Path>,
+    model: Option<&str>,
     dialect: DialectArg,
 ) -> EFResult<()> {
-    let target_snapshot = load_snapshot(snapshot_path)?;
+    let resolved_snapshot = match snapshot_path {
+        Some(path) => path.to_path_buf(),
+        None => match model {
+            Some(model) => dir.join(format!("{model}_model_snapshot.json")),
+            None => {
+                return Err(EFError::migration(
+                    "--snapshot is required unless --model <name> is given to derive a per-model snapshot path",
+                ));
+            }
+        },
+    };
+    let target_snapshot = load_snapshot(&resolved_snapshot)?;
     let baseline = dir.join("model_snapshot.json");
-    if snapshot_path == &baseline {
+    if resolved_snapshot == baseline {
         return Err(EFError::migration(
             "--snapshot must point at the *current* model snapshot, not the \
              Migrations/model_snapshot.json baseline (diffing a file against \
@@ -274,7 +349,16 @@ fn cmd_add(
     migration.description = name.to_string();
     store.save(&migration)?;
     store.save_snapshot(&target_snapshot)?;
-    println!("Created migration '{}' in {}", migration.id, dir.display());
+    if let Some(model) = model {
+        println!(
+            "Created migration '{}' for model '{}' in {}",
+            migration.id,
+            model,
+            dir.display()
+        );
+    } else {
+        println!("Created migration '{}' in {}", migration.id, dir.display());
+    }
     Ok(())
 }
 
@@ -310,22 +394,81 @@ async fn cmd_apply(
     provider: ProviderArg,
     dir: &PathBuf,
     no_lock: bool,
+    plan: bool,
+    allow_risky: bool,
 ) -> EFResult<()> {
     let p = create_provider(connection, provider)?;
     let dialect = p.migration_dialect();
     let store = MigrationStore::new(dir);
     let migrations = store.load_all()?;
     let engine = MigrationEngine::new(dialect);
+    let applied = engine.get_applied_migrations(&*p).await?;
+    let applied_ids: std::collections::HashSet<_> =
+        applied.iter().map(|e| e.migration_id.as_str()).collect();
+    let pending: Vec<_> = migrations
+        .iter()
+        .filter(|m| !applied_ids.contains(m.id.as_str()))
+        .collect();
+
+    // Static risk pass over the pending up-scripts. The plan is a heuristic, not
+    // a substitute for reviewing each migration; high-risk items are blocked
+    // unless explicitly opted in.
+    let statements: Vec<String> = pending.iter().map(|m| m.up_sql.clone()).collect();
+    let assessed = plan_from_statements(
+        &statements,
+        dialect,
+        rust_ef::migration::MigrationPhase::Migrate,
+    );
+    print_plan_report(&assessed);
+
+    if assessed.is_blocked(allow_risky) {
+        let high = assessed.high_risks().len();
+        return Err(EFError::migration(format!(
+            "plan blocked: {high} high-risk migration(s) detected; review the risks above and re-run with --allow-risky to accept them"
+        )));
+    }
+
+    if plan {
+        println!("-- plan only: no migrations applied (--plan)");
+        return Ok(());
+    }
+
     let options = if no_lock {
         MigrationLockOptions::disabled()
     } else {
         MigrationLockOptions::default()
     };
-    let applied = engine
+    let applied_count = engine
         .apply_pending_with_options(&*p, &migrations, &options)
         .await?;
-    println!("Applied {} migration(s).", applied);
+    println!("Applied {} migration(s).", applied_count);
     Ok(())
+}
+
+/// Renders the classified plan and risk report for stdout.
+fn print_plan_report(plan: &MigrationPlan) {
+    println!("-- migration plan: phase {}", plan.phase.label());
+    for entry in &plan.entries {
+        println!("-- [{}] {}", entry.phase.label(), entry.statement.trim());
+        for risk in &entry.risks {
+            let level = match risk.severity {
+                RiskSeverity::Low => "info",
+                RiskSeverity::Medium => "warning",
+                RiskSeverity::High => "high",
+            };
+            println!("--   [{}:{}] {}", level, risk.kind.label(), risk.message);
+        }
+    }
+    if plan.risks.is_empty() {
+        println!("-- no static risk flags");
+    } else {
+        println!(
+            "-- risk summary: {} high, {} medium, {} low",
+            plan.risk_count(RiskSeverity::High),
+            plan.risk_count(RiskSeverity::Medium),
+            plan.risk_count(RiskSeverity::Low),
+        );
+    }
 }
 
 async fn cmd_list(connection: &str, provider: ProviderArg, dir: &PathBuf) -> EFResult<()> {
@@ -431,7 +574,15 @@ fn load_snapshot(path: &Path) -> EFResult<ModelSnapshot> {
 /// table becomes a `CREATE TABLE` (the "fresh database" path, which does not
 /// emit `__ef_migrations_history`), followed by the diff report and the
 /// provider capability matrix.
-fn cmd_ddl(snapshot_path: &Path, dialect: DdlDialectArg, out: Option<&Path>) -> EFResult<()> {
+fn cmd_ddl(
+    snapshot_path: &Path,
+    dialect: DdlDialectArg,
+    out: Option<&Path>,
+    model: Option<&str>,
+) -> EFResult<()> {
+    if let Some(model) = model {
+        println!("-- model: {model}");
+    }
     let snapshot = load_snapshot(snapshot_path)?;
 
     let mut rendered = String::new();
@@ -467,6 +618,62 @@ fn cmd_capabilities(dialect: DdlDialectArg) -> EFResult<()> {
         print!("{}", provider_capabilities(selected).report());
     }
     Ok(())
+}
+
+async fn cmd_gate(
+    connection: &str,
+    provider: ProviderArg,
+    min_version: Option<&str>,
+    allow_drift: bool,
+    snapshot_path: Option<&Path>,
+) -> EFResult<()> {
+    let p = create_provider(connection, provider)?;
+    let store = MigrationStore::new(PathBuf::from("Migrations"));
+    let migrations = store.load_all()?;
+    let snapshot = match snapshot_path {
+        Some(path) => Some(load_snapshot(path)?),
+        None => None,
+    };
+    let mut config = MigrationGateConfig::default().allow_drift(allow_drift);
+    if let Some(version) = min_version {
+        config = config.with_min_version(version);
+    }
+    let gate = MigrationGate::new(config);
+    let report = gate.evaluate(&*p, &migrations, snapshot.as_ref()).await?;
+
+    if report.ready {
+        println!(
+            "ready: migration gate passed ({} applied migration(s))",
+            report.applied.len()
+        );
+        Ok(())
+    } else {
+        for reason in &report.reasons {
+            println!("not-ready: {reason}");
+        }
+        Err(EFError::migration("migration gate reports not-ready"))
+    }
+}
+
+async fn cmd_drift_check(
+    connection: &str,
+    provider: ProviderArg,
+    snapshot_path: &Path,
+) -> EFResult<()> {
+    let p = create_provider(connection, provider)?;
+    let snapshot = load_snapshot(snapshot_path)?;
+    let live = p.introspect().await?;
+    let diff = MigrationEngine::new(p.migration_dialect()).diff(&snapshot, &live);
+    if diff.has_drift() {
+        println!("drift detected:");
+        print!("{}", diff.report());
+        Err(EFError::migration(
+            "schema drift detected between model snapshot and live database",
+        ))
+    } else {
+        println!("no drift: live schema matches the model snapshot");
+        Ok(())
+    }
 }
 
 // Scaffolding still uses the legacy free introspection functions (they take a
@@ -624,6 +831,7 @@ mod tests {
                         snapshot,
                         dialect,
                         out,
+                        ..
                     },
             } => {
                 assert_eq!(snapshot, PathBuf::from("snap.json"));
@@ -655,6 +863,7 @@ mod tests {
                         snapshot,
                         dialect,
                         out,
+                        ..
                     },
             } => {
                 assert_eq!(snapshot, PathBuf::from("snap.json"));
@@ -732,6 +941,104 @@ mod tests {
                 command: MigrationCommands::Apply { no_lock, .. },
             } => assert!(!no_lock),
             _ => panic!("expected `migration apply`"),
+        }
+    }
+
+    #[test]
+    fn parses_apply_plan_and_allow_risky_flags() {
+        let cli = Cli::try_parse_from([
+            "rust-ef",
+            "migration",
+            "apply",
+            "--connection",
+            "sqlite://./x.db",
+            "--plan",
+            "--allow-risky",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Migration {
+                command:
+                    MigrationCommands::Apply {
+                        plan, allow_risky, ..
+                    },
+            } => {
+                assert!(plan);
+                assert!(allow_risky);
+            }
+            _ => panic!("expected `migration apply`"),
+        }
+    }
+
+    #[test]
+    fn parses_add_with_model() {
+        let cli = Cli::try_parse_from([
+            "rust-ef",
+            "migration",
+            "add",
+            "--name",
+            "add_note",
+            "--model",
+            "center",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Migration {
+                command: MigrationCommands::Add { model, .. },
+            } => assert_eq!(model.as_deref(), Some("center")),
+            _ => panic!("expected `migration add`"),
+        }
+    }
+
+    #[test]
+    fn parses_gate_command_with_min_version_and_snapshot() {
+        let cli = Cli::try_parse_from([
+            "rust-ef",
+            "migration",
+            "gate",
+            "--connection",
+            "sqlite://./x.db",
+            "--min-version",
+            "2026-12-01",
+            "--snapshot",
+            "center_model_snapshot.json",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Migration {
+                command:
+                    MigrationCommands::Gate {
+                        min_version,
+                        snapshot,
+                        allow_drift,
+                        ..
+                    },
+            } => {
+                assert_eq!(min_version.as_deref(), Some("2026-12-01"));
+                assert_eq!(snapshot, Some(PathBuf::from("center_model_snapshot.json")));
+                assert!(!allow_drift);
+            }
+            _ => panic!("expected `migration gate`"),
+        }
+    }
+
+    #[test]
+    fn parses_drift_check_command() {
+        let cli = Cli::try_parse_from([
+            "rust-ef",
+            "migration",
+            "drift-check",
+            "--connection",
+            "sqlite://./x.db",
+            "--snapshot",
+            "center_model_snapshot.json",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Migration {
+                command: MigrationCommands::DriftCheck { snapshot, .. },
+            } => assert_eq!(snapshot, PathBuf::from("center_model_snapshot.json")),
+            _ => panic!("expected `migration drift-check`"),
         }
     }
 }

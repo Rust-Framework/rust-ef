@@ -34,6 +34,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased] — E-01/E-03/E-04/E-07：模型分区、在线迁移风险、启动门控与 UoW 钩子
+
+> 一句话：拆分服务后需要按域隔离模型、在上线前识别高风险 DDL、启动时按迁移版本/漂移控制就绪，并让"业务写 + outbox 入队 + inbox 标记"落在同一事务。本次在 rust-ef core 与 CLI 补齐增量公开 API；未启用新能力时既有迁移/启动行为保持不变，公开结构体不加字段、枚举不加变体。
+
+### Added
+
+- **命名模型分区与按服务迁移（E-01，R-04）**
+  - `model_partition` 模块：按 `#[context(key)]` 归属把实体归入命名服务模型（`ServiceModel`）；跨模型的外键/导航引用在构建/校验期汇总为 `EFError::ModelValidation`，提示改为外部 ID 列；声明为共享表（读模型/种子表）的实体可被其他模型引用。
+  - `require_partition_isolated` / `validate_partition_references` / `build_models` / `metas_for_model` / `ModelEntry` 公开入口；`SharedModel` 跨边界引用白名单由调用方按配置传入。
+  - CLI：`migration add --model <center|im|agg>` 按域解析模型快照路径；`migration ddl --model` 标注所属模型；`migration drift-check` 复用现有 snapshot/diff 对活库做只读漂移检查，存在漂移时以非零退出码返回。
+- **在线迁移阶段与风险（E-03，R-04）**
+  - `MigrationPhase`（`expand` / `migrate` / `contract`）标注计划条目；`MigrationRisk` / `RiskKind` / `RiskSeverity` 静态风险分类。
+  - 静态启发式识别：带默认值/非空的加列、DROP 对象、缺索引外键、表锁 DDL、列类型改写、MySQL 隐式提交；不解析完整 SQL、不估算表规模，风险项为人工复核提示而非安全性证明。
+  - CLI `migration apply --plan` 输出分类计划与风险报告（不执行）；高风险项默认拒绝，`--allow-risky` 显式放行。
+- **启动迁移门控（E-04，R-04、R-11）**
+  - `MigrationGate` / `MigrationGateConfig` / `MigrationGateReport` 与 `IReadinessProbe` 端口：校验最小已应用迁移版本、按快照内省比对活库漂移；门控只读、不自动应用 diff；未达标时就绪为 false，存活探针不受影响。
+  - rust-ef 不硬依赖 Web 框架：`IReadinessProbe` 为可注入评估端口，宿主侧适配器映射到 Web 就绪贡献者；CLI `migration gate` 可直接评估并以非零退出码反映未就绪。
+- **事务 UnitOfWork 钩子（E-07，R-05、R-14）**
+  - `TxnHookRegistry` / `IUnitOfWork` / `TxnHook`：事务提交成功后跑 after-commit 钩子（如 outbox 发布），回滚后跑 after-rollback 钩子；`DbContext::on_committed` / `on_rollback` / `register_after_commit` / `register_after_rollback` 公开注册点。
+  - 业务写、outbox 入队、inbox 标记通过同一上下文/同一事务提交；钩子在事务已决后执行，不在钩子内写库。消息/表结构归 W-15 outbox-ef 适配器，本路不修改 rust-webx。
+
+### 兼容性
+
+- 公开 API 只加不改：未给既有公开结构体加字段、未给既有公开枚举加变体；新增类型与方法均为增量，既有 `match` 与默认迁移/启动行为不变。
+- 门控与风险分析均为只读/纯计算；未配置最小版本、未传快照、未启用 `--plan`/`--allow-risky` 时，既有 `apply`/`migrate` 路径行为保持原样。
+
+---
+
 ## [Unreleased] — E-02/E-06：迁移并发互斥锁 + 瞬时错误分类与有界重试
 
 > 一句话：多实例同时启动时 schema 升级可能互相踩锁（DDL 冲突、history 竞态），临时连接
