@@ -70,7 +70,11 @@ impl ChangeExecutor {
         // Fall back to per-row UPDATE when optimistic concurrency tokens are
         // present (each row needs its own WHERE to check the token) or when
         // the PK is composite (CASE WHEN only works with a single column).
-        if has_concurrency_tokens || pk_props.len() != 1 || set_cols.is_empty() {
+        if has_concurrency_tokens
+            || pk_props.len() != 1
+            || set_cols.is_empty()
+            || !gen.supports_batch_update()
+        {
             return Self::execute_updates_per_row(conn, gen, entities, query_filter).await;
         }
 

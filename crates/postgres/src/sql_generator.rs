@@ -251,4 +251,8 @@ impl ISqlGenerator for PostgresSqlGenerator {
     fn uses_numbered_placeholders(&self) -> bool {
         true
     }
+
+    fn supports_batch_update(&self) -> bool {
+        false
+    }
 }

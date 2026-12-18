@@ -109,6 +109,17 @@ pub trait ISqlGenerator: Send + Sync {
         false
     }
 
+    /// Whether the dialect can use the `CASE pk WHEN ? THEN ?` batch UPDATE.
+    ///
+    /// PostgreSQL does not propagate the SET target column's type into the
+    /// CASE's parameter in `SET col = CASE pk WHEN $1 THEN $2 END`, so a
+    /// mixed-type batch resolves numeric parameters to `text` and the update
+    /// fails with SQLSTATE 42804. Such dialects fall back to per-row UPDATE,
+    /// where each parameter is inferred from its own target column.
+    fn supports_batch_update(&self) -> bool {
+        true
+    }
+
     /// Whether `insert_batch` includes a `RETURNING *` clause (PostgreSQL).
     /// When true, `execute_inserts` uses `query()` to read back generated PKs
     /// directly from the INSERT result set.
