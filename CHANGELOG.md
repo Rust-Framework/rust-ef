@@ -61,8 +61,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     不受影响；MySQL DDL 经 `execute_ddl()` 文本协议在持锁连接上执行。
 - **瞬时错误分类与有界重试（E-06）**
   - `EFError::is_transient()`：稳定分类 MySQL `1205/1213`、连接重置、SQLSTATE
-    `08/40/57P0*`、SQLite busy/locked；唯一键冲突、校验、配置、类型转换、语句语法等
-    判为非瞬时。
+    `08/40/57P0*`、PostgreSQL `55P03`（`lock_not_available`，行/咨询锁等待超时，与
+    MySQL `1205` 同义）与 `40P01`（死锁）、SQLite busy/locked；唯一键冲突、校验、
+    配置、类型转换、语句语法等判为非瞬时。
   - `RetryPolicy`（`no_retry` / `constant` / `exponential`，默认不重试）与
     `retry_transient(op, policy)`：仅重试瞬时错误，尝试次数与退避有界，非瞬时错误立即
     返回。
@@ -71,6 +72,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `RUST_EF_MYSQL_URL`，未设置时跳过）：同连接绑定/等待超时/释放与断开释放、两实例并发
   `apply` 恰执行一次且不泄漏池内锁、等待超时（待执行报错 / 已完成跳过）、真实
   `UniqueViolation`、真实 InnoDB 1205 锁等待超时的 `is_transient()` 与 `retry_transient` 重试。
+- **真实 PostgreSQL 集成测试**（`crates/core/tests/postgres_migration_lock_tests.rs`，需
+  `RUST_EF_PG_URL`，未设置时跳过）：咨询锁同连接绑定/等待超时/释放与断连释放、两实例并发
+  `apply` 恰执行一次且不泄漏池内锁、等待超时（待执行报错 / 已完成跳过）、真实
+  `UniqueViolation`（23505，约束名 + 表名）、真实死锁 `40P01` 判为瞬时、真实行锁等待
+  超时 `55P03` 判为瞬时并由 `retry_transient` 有界重试成功。
+
+### Fixed
+
+- **PG 历史表引导并发竞态**：全新库上两个实例并发首次 `apply` 时，`CREATE TABLE IF NOT
+  EXISTS "__ef_migrations_history"` 可能在 `pg_type` 复合类型唯一索引上撞 23505（落选事务
+  看不到对方已提交的建表）。`ensure_history_table` 对 PostgreSQL 的该类唯一冲突做一次
+  有界重试：重试时建表已由胜者提交，第二条 `CREATE IF NOT EXISTS` 为 no-op；非 PG 与非
+  唯一冲突仍按原路径抛出。
 
 ### 兼容性
 

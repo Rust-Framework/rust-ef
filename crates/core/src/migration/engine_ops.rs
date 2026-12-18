@@ -13,6 +13,7 @@ use crate::entity_snapshot::EntitySnapshot;
 use crate::error::{EFError, EFResult};
 use crate::metadata::EntityTypeMeta;
 use crate::provider::{IAsyncConnection, IDatabaseProvider};
+use std::time::Duration;
 
 /// Seed rows declared for one entity type, as produced by
 /// [`crate::model_builder::EntityTypeBuilder::has_data`].
@@ -91,9 +92,30 @@ impl std::error::Error for PartialMigrationFailure {}
 
 impl MigrationEngine {
     /// Ensures the migration history table exists.
+    ///
+    /// On PostgreSQL a concurrent first-apply can race this bootstrap: the
+    /// `CREATE TABLE IF NOT EXISTS` from two sessions both see the table as
+    /// absent, and the losing transaction raises a unique violation on the
+    /// `pg_type` composite-type index (rather than the benign
+    /// "already exists" outcome). That race is benign — the winner committed
+    /// the table — so a single bounded retry absorbs it; the second CREATE is a
+    /// no-op against the existing table. Non-PG providers keep the original
+    /// single-shot DDL path.
     pub async fn ensure_history_table(&self, provider: &dyn IDatabaseProvider) -> EFResult<()> {
         let sql = create_migration_history_table_sql(self.dialect);
-        provider.execute_migration_command(&sql).await
+        match provider.execute_migration_command(&sql).await {
+            Ok(()) => Ok(()),
+            Err(err) => {
+                if self.dialect == MigrationDialect::Postgres
+                    && matches!(&err, EFError::UniqueViolation { .. })
+                {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    provider.execute_migration_command(&sql).await
+                } else {
+                    Err(err)
+                }
+            }
+        }
     }
 
     /// Applies a migration's Up SQL against a database provider.

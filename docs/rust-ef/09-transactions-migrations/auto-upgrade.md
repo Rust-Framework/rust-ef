@@ -59,11 +59,15 @@ rust-ef migration apply --connection "$DATABASE_URL" --dir Migrations
   引擎不伪造原子性：失败时返回的错误（`source` 为 `PartialMigrationFailure`）与错误消息都会逐条列出
   `executed`（已提交，按执行顺序）、`failed`（失败语句）和 `not_executed`（未执行）语句，
   据此可确定性地清理已创建对象或补跑剩余语句。同一语义适用于 `apply` / `revert` / `bootstrap`。
-- 并发发布：迁移默认持方言咨询锁（MySQL `GET_LOCK` / PostgreSQL `pg_advisory_lock`，SQLite 自身文件锁串行写），
-  多实例同时启动时只有一个执行迁移；未抢到锁的实例等待后**在同一连接上重读 history**：确认本次迁移（或整批）已记录才跳过，
-  仍待执行则返回迁移错误（不会把超时当成已完成而让实例在旧 schema 上启动）。持锁连接在执行 DDL 与读 history 期间不再向连接池借用第二个连接；
+- 并发发布：迁移默认持方言咨询锁（MySQL `GET_LOCK` / PostgreSQL `pg_try_advisory_lock` +
+  `pg_advisory_unlock`，SQLite 自身文件锁串行写），多实例同时启动时只有一个执行迁移；未抢到锁的实例
+  等待后**在同一连接上重读 history**：确认本次迁移（或整批）已记录才跳过，仍待执行则返回迁移错误
+  （不会把超时当成已完成而让实例在旧 schema 上启动）。持锁连接在执行 DDL 与读 history 期间不再向连接池借用第二个连接；
   任何错误路径都会释放锁，释放失败则关闭该连接以释放服务端会话锁。MySQL `GET_LOCK` 只接受整秒超时，不足 1 秒的等待会向上取整到 1 秒，
-  不会退化为立即超时。测试/本地开发可用 `rust-ef migration apply --no-lock` 关闭锁（整批迁移全部走无锁路径）；生产多实例部署不要关闭。
+  不会退化为立即超时。PostgreSQL 的咨询锁为会话级：连接池归还连接前显式 `pg_advisory_unlock`，连接断开/丢弃时服务端自动释放。
+  全新库上两个实例并发首次引导时，历史表 `CREATE TABLE IF NOT EXISTS` 可能在 `pg_type` 唯一索引上撞 23505；引擎对 PG 该类
+  唯一冲突做一次有界重试（胜者已提交后第二条建表为 no-op），不再把良性竞态误报为迁移失败。测试/本地开发可用
+  `rust-ef migration apply --no-lock` 关闭锁（整批迁移全部走无锁路径）；生产多实例部署不要关闭。
 - 迁移 id 由 CLI 自动加 Unix 时间戳前缀，`load_all` 按 id 排序即创建顺序；`MigrationStore` 会拒绝 `../`、路径分隔符等不安全 id。
 
 ## 4. 各类变更的自动化程度
@@ -241,3 +245,44 @@ cargo test -p rust-ef --all-features --test migration_automation_tests
 - 加列（默认值 + 可空自定义类型）→ 生成 `ALTER TABLE` → 应用后旧行取默认值；
 - 迁移脚本失败在 SQLite 上原子回滚；
 - `DbContext::migrate` 首次应用返回 1、重复执行返回 0。
+
+## 红队审查记录（PostgreSQL 真库验证，2026-12-18）
+
+> 本轮在远程 PostgreSQL 16.15 上补齐 E-02（迁移并发互斥锁）与 E-06（瞬时错误分类 / 有界重试）的真库证据。
+> 连接串只经环境变量 `RUST_EF_PG_URL` 注入进程，不写入日志、文件、commit 或测试输出；未设置该变量时全部 PG 真库用例自动 skip，CI 不受影响。
+
+### 已验证的风险点与默认行为
+
+- **并发互斥**：两实例在同一库并发 `apply` 同一条迁移，history 仅记录 1 行，迁移表仅创建一次；
+  用例结束后新连接能立即抢到咨询锁，证明锁未泄漏回连接池。
+- **超时不冒充完成**：持锁者未释放时，竞争者在短超时后返回 `EFError::Migration`（待执行状态），
+  不会在旧 schema 上误报成功；待迁移在竞争者等待期间被另一方记录后，再次获取锁则按已完成跳过。
+- **唯一冲突分类**：重复唯一键落库映射为 `EFError::UniqueViolation`（SQLSTATE 23505），
+  携带约束名与表名；判为**非瞬时**，经 `AppError` 映射为 409。
+- **瞬时条件**：真实两事务相反加锁顺序触发死锁，服务端返回 `40P01`，分类为瞬时；
+  行锁等待超时返回 `55P03`（`lock_not_available`），分类为瞬时；`retry_transient` 在
+  持锁方释放后有界重试成功。重试只应作用于**幂等**操作（见错误模块文档）。
+- **事务 / DDL 原子性**：PostgreSQL 整条迁移脚本（含 history 行）在单事务内执行，任意语句失败整体回滚。
+
+### 本轮发现的缺陷与修复
+
+- **`55P03` 漏判瞬时**：此前瞬时谓词只覆盖 SQLSTATE `08/40/57P0*` 与 MySQL `1205/1213`，
+  PG 行/咨询锁等待超时（`55P03`）被当成非瞬时，与 MySQL 语义不一致。已把 `55P03` 纳入瞬时分类，
+  并补离线断言。
+- **历史表引导并发竞态**：全新库上两个实例并发首次引导时，`CREATE TABLE IF NOT EXISTS
+  "__ef_migrations_history"` 可能在 `pg_type` 复合类型唯一索引上撞 23505（落选事务看不到对方
+  已提交的建表）。引擎对 PostgreSQL 的该类唯一冲突做一次有界重试；重试时胜者已提交，第二条
+  建表为 no-op。非 PG 方言与非唯一冲突仍按原路径抛出。
+
+### 残留风险 / 本轮未验证
+
+- **TLS / sslmode**：服务器侧 SSL 配置本轮未核查；`new_insecure()` 走明文，仅用于本地/测试，
+  生产应保留默认 TLS。连接串中的 `sslmode=verify-ca/verify-full` 由 provider 在解析前剥离。
+- **SERIALIZABLE 写冲突**：隔离级别可设为 `Serializable`，其 `40001` 序列化失败已被 SQLSTATE
+  `40` 类瞬时覆盖，但本轮未构造该隔离级别下的真库用例。
+- **第三方 provider**：未实现 `IMigrationLock` 端口的 provider 回退无锁执行路径；多实例并发
+  部署需在外部保障串行化，或自行实现锁端口。
+- **咨询锁键派生**：锁名经 FNV-1a 64 位哈希派生为 bigint；理论哈希碰撞概率可忽略，本轮未做
+  异名同键冲突验证。
+- **测试隔离**：真库用例只操作 `ef_pg_*` 前缀的测试表与 `it_pg_*` 前缀的 history 行，
+  清理时不 DROP 非本测试创建的对象；既有业务表与历史行保持不动。

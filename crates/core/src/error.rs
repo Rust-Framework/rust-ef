@@ -448,8 +448,8 @@ impl EFError {
     /// Transient:
     /// - connection/transport failures ([`EFError::Connection`]);
     /// - server-reported availability or serialization conflicts carried by
-    ///   [`EFError::Database`] — SQLSTATE `08`/`40`/`57P0*`, MySQL vendor
-    ///   codes `1205`/`1213`, SQLite busy/locked;
+    ///   [`EFError::Database`] — SQLSTATE `08`/`40`/`57P0*`/`55P03`, MySQL
+    ///   vendor codes `1205`/`1213`, SQLite busy/locked;
     /// - transaction deadlocks ([`EFError::Transaction`] classified as
     ///   [`EFErrorCode::TransactionDeadlock`]).
     ///
@@ -491,13 +491,20 @@ pub const DETAIL_UNAVAILABLE: &str = "the database is temporarily unavailable; r
 /// * `SQLSTATE` class `40` — serialization failure / deadlock;
 /// * `SQLSTATE` `57P0*` (operator intervention / shutdown / cannot connect /
 ///   idle-session timeout) — all transient availability conditions;
+/// * `SQLSTATE` `55P03` (`lock_not_available`) — PostgreSQL row/advisory lock
+///   wait expired under `lock_timeout`; the direct analog of MySQL vendor code
+///   `1205` (lock wait timeout), a transient contention condition that a retry
+///   can resolve once the other transaction releases the lock;
 /// * MySQL vendor codes `1205` (lock wait timeout) / `1213` (deadlock);
 /// * SQLite has no SQLSTATE: its extended result code embeds the primary code
 ///   in the low byte (`SQLITE_BUSY = 5`, `SQLITE_LOCKED = 6`), so `5`/`6`
 ///   (including `261`/`517`/`262`) qualify.
 pub fn database_error_is_transient(info: &DatabaseErrorInfo) -> bool {
     if let Some(sqlstate) = info.sqlstate.as_deref() {
-        if sqlstate.starts_with("08") || sqlstate.starts_with("40") || sqlstate.starts_with("57P0")
+        if sqlstate.starts_with("08")
+            || sqlstate.starts_with("40")
+            || sqlstate.starts_with("57P0")
+            || sqlstate == "55P03"
         {
             return true;
         }
@@ -889,6 +896,7 @@ mod tests {
             DatabaseErrorInfo::new("").with_sqlstate("57P01"),
             DatabaseErrorInfo::new("").with_sqlstate("57P04"),
             DatabaseErrorInfo::new("").with_sqlstate("57P05"),
+            DatabaseErrorInfo::new("").with_sqlstate("55P03"),
             DatabaseErrorInfo::new("").with_code("1205"),
             DatabaseErrorInfo::new("").with_code("1213"),
             DatabaseErrorInfo::new("").with_code("5"),
@@ -916,6 +924,7 @@ mod tests {
             EFError::database(DatabaseErrorInfo::new("").with_sqlstate("08006")),
             EFError::database(DatabaseErrorInfo::new("").with_sqlstate("40001")),
             EFError::database(DatabaseErrorInfo::new("").with_sqlstate("57P01")),
+            EFError::database(DatabaseErrorInfo::new("").with_sqlstate("55P03")),
             EFError::database(DatabaseErrorInfo::new("").with_code("1205")),
             EFError::database(DatabaseErrorInfo::new("").with_code("1213")),
             EFError::database(DatabaseErrorInfo::new("").with_code("5")),
