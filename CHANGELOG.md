@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased] — E-05 连接池配置/指标/慢查询 + E-01/E-04 遗留修正
+## [2.13.0] — 2026-12-18 — 迁移生产化：连接池/指标、模型分区、迁移门控与并发锁
 
 > 一句话：统一各 provider 的连接池配置旋钮，补齐低基数池指标与慢查询脱敏；打通共享表白名单的自动推导，并把启动门控的最小版本从等值匹配修正为语义化版本比较。未启用新能力时既有行为保持不变，公开结构体不加字段、枚举不加变体，不新增依赖/传输。
 
@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 实体 `#[shared]` 属性登记到保留上下文键 `shared`；`derive_shared_tables` / `derive_shared_tables_from_registrations` 从共享实体推导跨模型白名单，新增 `validate_partition_references_auto` / `require_partition_isolated_auto`，调用方不再手工传表名。原有显式白名单入口保留兼容。
 - **min_version 版本比较（E-04 遗留）**
   - `migration::parse_version` / `compare_version` / `min_version_satisfied`：semver-like 解析与区间比较（`v` 前缀忽略、分量补零、正式 > 预发布、`+` 构建元数据忽略）；请求版本可解析时，已应用版本不可解析跳过且不误判满足；请求值不可解析时回退旧的等值匹配；空版本永不满足。
+
+### Fixed
+
+- **PostgreSQL 混合类型批量 UPDATE**：`SET col = CASE pk WHEN $1 THEN $2 END` 会把数值参数推断为 `text`（SQLSTATE 42804）。新增加性 `ISqlGenerator::supports_batch_update()`（默认 `true`），`PostgresSqlGenerator` 覆写为 `false` 并回退逐行 `UPDATE`；由 rust-webx outbox/inbox 真库生命周期测试验证。
 
 ### 兼容性
 
@@ -57,7 +61,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased] — E-01/E-03/E-04/E-07：模型分区、在线迁移风险、启动门控与 UoW 钩子
+### 模型分区、在线迁移风险、启动门控与 UoW 钩子（E-01 / E-03 / E-04 / E-07）
 
 > 一句话：拆分服务后需要按域隔离模型、在上线前识别高风险 DDL、启动时按迁移版本/漂移控制就绪，并让"业务写 + outbox 入队 + inbox 标记"落在同一事务。本次在 rust-ef core 与 CLI 补齐增量公开 API；未启用新能力时既有迁移/启动行为保持不变，公开结构体不加字段、枚举不加变体。
 
@@ -85,7 +89,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased] — E-02/E-06：迁移并发互斥锁 + 瞬时错误分类与有界重试
+### 迁移并发互斥锁 + 瞬时错误分类与有界重试（E-02 / E-06）
 
 > 一句话：多实例同时启动时 schema 升级可能互相踩锁（DDL 冲突、history 竞态），临时连接
 > 失败也缺少稳定的重试分类。本次补上迁移咨询锁端口与方言实现、稳定的瞬时错误判定和
@@ -144,7 +148,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased] — CI：同级 `rust-dix` 检出（无 crate 变更）
+### CI：同级 `rust-dix` 检出（无 crate 变更）
 
 > 一句话：`crates/core` 用 `path = "../rust-dix/crates/core"` 引用兄弟仓库，而 CI 只
 > checkout 了 rust-ef 自己——所以自 rust-dix 拆仓起，**每一个** job 都在
