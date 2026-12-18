@@ -34,6 +34,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased] — E-02/E-06：迁移并发互斥锁 + 瞬时错误分类与有界重试
+
+> 一句话：多实例同时启动时 schema 升级可能互相踩锁（DDL 冲突、history 竞态），临时连接
+> 失败也缺少稳定的重试分类。本次补上迁移咨询锁端口与方言实现、稳定的瞬时错误判定和
+> 有界重试助手；全部为增量公开 API，不破坏既有匹配与语义。
+
+### Added
+
+- **迁移并发互斥锁（E-02）**
+  - 核心端口 `IMigrationLock` 与 `MigrationLockOptions`：`apply` / `apply_pending`
+    默认持锁；CLI `migration apply --no-lock` 仅测试/本地开发使用。
+  - MySQL `GET_LOCK(name, timeout)` / `RELEASE_LOCK(name)`，锁绑定在 provider 持有的
+    同一连接上，断连自动释放；PostgreSQL `pg_try_advisory_lock` /
+    `pg_advisory_unlock`（FNV-1a 64 位键）；SQLite 自身文件锁串行化写，端口为空实现。
+  - 等待超时返回"已由其他实例完成"语义：获取不到锁时跳过本次迁移（`Ok`），不再竞争
+    执行。整批迁移只取一次锁，DDL 在持锁连接上执行。
+  - 锁端口经 `IAsyncConnection::as_migration_lock()` 暴露，默认 `None`，第三方 provider
+    不受影响；MySQL DDL 经 `execute_ddl()` 文本协议在持锁连接上执行。
+- **瞬时错误分类与有界重试（E-06）**
+  - `EFError::is_transient()`：稳定分类 MySQL `1205/1213`、连接重置、SQLSTATE
+    `08/40/57P0*`、SQLite busy/locked；唯一键冲突、校验、配置、类型转换、语句语法等
+    判为非瞬时。
+  - `RetryPolicy`（`no_retry` / `constant` / `exponential`，默认不重试）与
+    `retry_transient(op, policy)`：仅重试瞬时错误，尝试次数与退避有界，非瞬时错误立即
+    返回。
+  - `UniqueViolation` 类型化冲突（既有变体，本次随分类核对并补充离线覆盖）。
+
+### 兼容性
+
+- 公开 API 只加不改：`EFError` 未新增/删除变体；`IAsyncConnection` 新方法均带默认实现；
+  新增类型/方法均为增量，既有 `match` 与语义不受影响。
+
+---
+
 ## [Unreleased] — CI：同级 `rust-dix` 检出（无 crate 变更）
 
 > 一句话：`crates/core` 用 `path = "../rust-dix/crates/core"` 引用兄弟仓库，而 CI 只

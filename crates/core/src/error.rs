@@ -6,6 +6,7 @@
 //! `with_source` and `with_sql` builders attach context after construction.
 
 use std::fmt;
+use std::time::Duration;
 
 use thiserror::Error;
 
@@ -441,6 +442,28 @@ impl EFError {
             EFError::Other(_, _) => EFErrorCode::Unknown,
         }
     }
+
+    /// Whether this error describes a transient condition the caller may retry.
+    ///
+    /// Transient:
+    /// - connection/transport failures ([`EFError::Connection`]);
+    /// - server-reported availability or serialization conflicts carried by
+    ///   [`EFError::Database`] — SQLSTATE `08`/`40`/`57P0*`, MySQL vendor
+    ///   codes `1205`/`1213`, SQLite busy/locked;
+    /// - transaction deadlocks ([`EFError::Transaction`] classified as
+    ///   [`EFErrorCode::TransactionDeadlock`]).
+    ///
+    /// Non-transient: unique violations, validation, configuration, type
+    /// conversion, statement syntax/shape, provider/model/migration failures
+    /// and generic errors.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            EFError::Connection(..) => true,
+            EFError::Database(info, _) => database_error_is_transient(info),
+            EFError::Transaction(..) => self.code() == EFErrorCode::TransactionDeadlock,
+            _ => false,
+        }
+    }
 }
 
 /// Result type alias for rust-ef operations.
@@ -490,6 +513,125 @@ pub fn database_error_is_transient(info: &DatabaseErrorInfo) -> bool {
             .unwrap_or(false),
         _ => false,
     }
+}
+
+/// Bounded retry policy for transient database operations.
+///
+/// The default policy performs a single attempt (`max_attempts = 1`):
+/// retries are opt-in. Callers must only retry operations that are safe to
+/// repeat (idempotent writes, reads); retrying a non-idempotent operation on a
+/// transient failure can duplicate effects.
+#[derive(Debug, Clone, Copy)]
+pub struct RetryPolicy {
+    /// Maximum total attempts, including the first. `1` disables retries.
+    pub max_attempts: u32,
+    /// Backoff before the second attempt.
+    pub initial_backoff: Duration,
+    /// Multiplier applied to the previous backoff after each retry.
+    /// `1.0` keeps the backoff constant.
+    pub backoff_multiplier: f64,
+    /// Upper bound for any single backoff. `None` leaves it uncapped.
+    pub max_backoff: Option<Duration>,
+}
+
+impl RetryPolicy {
+    /// No-retry policy: one attempt, no backoff.
+    pub fn no_retry() -> Self {
+        Self {
+            max_attempts: 1,
+            initial_backoff: Duration::ZERO,
+            backoff_multiplier: 1.0,
+            max_backoff: None,
+        }
+    }
+
+    /// Bounded constant-backoff policy: `max_attempts` attempts, waiting
+    /// `backoff` between each.
+    pub fn constant(max_attempts: u32, backoff: Duration) -> Self {
+        Self {
+            max_attempts: max_attempts.max(1),
+            initial_backoff: backoff,
+            backoff_multiplier: 1.0,
+            max_backoff: None,
+        }
+    }
+
+    /// Bounded exponential policy: `max_attempts` attempts with a backoff
+    /// starting at `initial_backoff` and doubled after each retry, capped by
+    /// `max_backoff` when set.
+    pub fn exponential(
+        max_attempts: u32,
+        initial_backoff: Duration,
+        max_backoff: Option<Duration>,
+    ) -> Self {
+        Self {
+            max_attempts: max_attempts.max(1),
+            initial_backoff,
+            backoff_multiplier: 2.0,
+            max_backoff,
+        }
+    }
+
+    /// Computes the next backoff from the previous one, applying the multiplier
+    /// and the optional cap.
+    fn next_backoff(&self, current: Duration) -> Duration {
+        let scaled = current.mul_f64(self.backoff_multiplier);
+        match self.max_backoff {
+            Some(cap) => scaled.min(cap),
+            None => scaled,
+        }
+    }
+}
+
+impl Default for RetryPolicy {
+    fn default() -> Self {
+        Self::no_retry()
+    }
+}
+
+/// Runs `op`, retrying only on [`EFError::is_transient`] errors.
+///
+/// A non-transient error returns immediately; a persistent transient error
+/// returns the last error after `policy.max_attempts` attempts. The attempt
+/// count and backoff are bounded by the policy — there is no unbounded wait or
+/// unbounded retry loop.
+///
+/// `op` returns a future so the helper can wrap async database operations.
+///
+/// # Examples
+///
+/// ```no_run
+/// use rust_ef::error::{retry_transient, RetryPolicy};
+///
+/// # async fn run() -> rust_ef::error::EFResult<()> {
+/// let policy = RetryPolicy::exponential(3, std::time::Duration::from_millis(50), None);
+/// let rows = retry_transient(|| async { query_orders().await }, &policy).await?;
+/// # Ok(()) }
+/// # async fn query_orders() -> rust_ef::error::EFResult<Vec<()>> { Ok(vec![]) }
+/// ```
+pub async fn retry_transient<F, Fut, T>(op: F, policy: &RetryPolicy) -> EFResult<T>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = EFResult<T>>,
+{
+    let attempts = policy.max_attempts.max(1);
+    let mut backoff = policy.initial_backoff;
+    let mut op = op;
+    for attempt in 1..=attempts {
+        match op().await {
+            Ok(value) => return Ok(value),
+            // Retry only transient failures; stop at the last attempt.
+            Err(err) if err.is_transient() => {
+                if attempt == attempts {
+                    return Err(err);
+                }
+                tokio::time::sleep(backoff).await;
+                backoff = policy.next_backoff(backoff);
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    unreachable!("the retry loop returns on every attempt")
 }
 
 /// Operator-facing detail for a server error: the EF message plus its source
@@ -749,5 +891,121 @@ mod tests {
         ] {
             assert!(!database_error_is_transient(&info), "{info:?}");
         }
+    }
+
+    #[test]
+    fn error_classifies_transient_and_non_transient_conditions() {
+        let transient: Vec<EFError> = vec![
+            EFError::connection("connection reset by peer"),
+            EFError::database(DatabaseErrorInfo::new("").with_sqlstate("08006")),
+            EFError::database(DatabaseErrorInfo::new("").with_sqlstate("40001")),
+            EFError::database(DatabaseErrorInfo::new("").with_sqlstate("57P01")),
+            EFError::database(DatabaseErrorInfo::new("").with_code("1205")),
+            EFError::database(DatabaseErrorInfo::new("").with_code("1213")),
+            EFError::database(DatabaseErrorInfo::new("").with_code("5")),
+            EFError::database(DatabaseErrorInfo::new("").with_code("261")),
+            EFError::transaction("deadlock detected"),
+        ];
+        for err in &transient {
+            assert!(err.is_transient(), "expected transient: {err:?}");
+        }
+
+        let non_transient: Vec<EFError> = vec![
+            EFError::UniqueViolation {
+                constraint: None,
+                table: None,
+            },
+            EFError::database(DatabaseErrorInfo::new("").with_sqlstate("23505")),
+            EFError::database(DatabaseErrorInfo::new("").with_sqlstate("42P01")),
+            EFError::query("SELECT 1"),
+            EFError::not_found("missing"),
+            EFError::configuration("missing password"),
+            EFError::type_conversion("bad i64"),
+            EFError::migration("migration 0012 failed"),
+            EFError::provider("unsupported"),
+            EFError::model_validation("bad model"),
+            EFError::Other("boom".into(), None),
+        ];
+        for err in &non_transient {
+            assert!(!err.is_transient(), "expected non-transient: {err:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn retry_succeeds_after_transient_failures() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let calls = AtomicU32::new(0);
+        let policy = RetryPolicy::constant(3, Duration::ZERO);
+        let result = retry_transient(
+            || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                async {
+                    if calls.load(Ordering::SeqCst) < 3 {
+                        Err(EFError::database(
+                            DatabaseErrorInfo::new("busy").with_code("5"),
+                        ))
+                    } else {
+                        Ok(42)
+                    }
+                }
+            },
+            &policy,
+        )
+        .await;
+        assert_eq!(result.unwrap(), 42);
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn retry_does_not_retry_non_transient_errors() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let calls = AtomicU32::new(0);
+        let policy = RetryPolicy::constant(5, Duration::ZERO);
+        let result: EFResult<i32> = retry_transient(
+            || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                async {
+                    Err(EFError::UniqueViolation {
+                        constraint: None,
+                        table: None,
+                    })
+                }
+            },
+            &policy,
+        )
+        .await;
+        assert!(matches!(
+            result.unwrap_err(),
+            EFError::UniqueViolation { .. }
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn retry_exhausts_attempts_on_persistent_transient_errors() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let calls = AtomicU32::new(0);
+        let policy = RetryPolicy::constant(3, Duration::ZERO);
+        let result: EFResult<i32> = retry_transient(
+            || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                async {
+                    Err(EFError::database(
+                        DatabaseErrorInfo::new("busy").with_code("5"),
+                    ))
+                }
+            },
+            &policy,
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn default_retry_policy_performs_no_retry() {
+        let policy = RetryPolicy::default();
+        assert_eq!(policy.max_attempts, 1);
+        assert_eq!(RetryPolicy::no_retry().max_attempts, 1);
     }
 }

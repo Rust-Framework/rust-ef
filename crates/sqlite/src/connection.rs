@@ -2,9 +2,11 @@ use crate::pool_strategy::SqliteConnectionManager;
 use async_trait::async_trait;
 use r2d2::PooledConnection;
 use rust_ef::error::{EFError, EFResult};
+use rust_ef::migration::IMigrationLock;
 use rust_ef::provider::{DbValue, IAsyncConnection, IsolationLevel};
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
+use std::time::Duration;
 use tokio::sync::Mutex as TokioMutex;
 
 use crate::sync_ops::{execute_sync, query_sync};
@@ -183,6 +185,10 @@ impl IAsyncConnection for SqliteConnection {
         self.slow_query_threshold = Some(threshold);
     }
 
+    fn as_migration_lock(&mut self) -> Option<&mut dyn IMigrationLock> {
+        Some(self)
+    }
+
     fn discard(self: Box<Self>) {
         let this = *self;
         match this.inner {
@@ -201,5 +207,23 @@ impl IAsyncConnection for SqliteConnection {
                 }
             }
         }
+    }
+}
+
+#[async_trait::async_trait]
+impl IMigrationLock for SqliteConnection {
+    async fn try_acquire_migration_lock(
+        &mut self,
+        _name: &str,
+        _timeout: Duration,
+    ) -> EFResult<bool> {
+        // SQLite serializes writers through its own file locking (WAL + busy
+        // timeout); no application-level advisory lock is required, so the
+        // guard always acquires.
+        Ok(true)
+    }
+
+    async fn release_migration_lock(&mut self, _name: &str) -> EFResult<()> {
+        Ok(())
     }
 }

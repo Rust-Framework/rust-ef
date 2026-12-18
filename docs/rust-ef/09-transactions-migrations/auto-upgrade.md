@@ -59,7 +59,9 @@ rust-ef migration apply --connection "$DATABASE_URL" --dir Migrations
   引擎不伪造原子性：失败时返回的错误（`source` 为 `PartialMigrationFailure`）与错误消息都会逐条列出
   `executed`（已提交，按执行顺序）、`failed`（失败语句）和 `not_executed`（未执行）语句，
   据此可确定性地清理已创建对象或补跑剩余语句。同一语义适用于 `apply` / `revert` / `bootstrap`。
-- 并发发布：不要多个实例同时迁移；在发布流程里只让一个 job 执行 `migrate`/`apply`。
+- 并发发布：迁移默认持方言咨询锁（MySQL `GET_LOCK` / PostgreSQL `pg_advisory_lock`，SQLite 自身文件锁串行写），
+  多实例同时启动时只有一个执行迁移；获取不到锁即按"已由其他实例完成"跳过，不再竞争执行。
+  测试/本地开发可用 `rust-ef migration apply --no-lock` 关闭锁；生产多实例部署不要关闭。
 - 迁移 id 由 CLI 自动加 Unix 时间戳前缀，`load_all` 按 id 排序即创建顺序；`MigrationStore` 会拒绝 `../`、路径分隔符等不安全 id。
 
 ## 4. 各类变更的自动化程度

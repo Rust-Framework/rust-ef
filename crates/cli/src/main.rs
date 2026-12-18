@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 use rust_ef::error::{EFError, EFResult};
 use rust_ef::migration::{
     parse_model_snapshot_json, provider_capabilities, MigrationDialect, MigrationEngine,
-    MigrationStore, ModelSnapshot, PRODUCT_VERSION,
+    MigrationLockOptions, MigrationStore, ModelSnapshot, PRODUCT_VERSION,
 };
 use rust_ef::provider::IDatabaseProvider;
 use std::path::{Path, PathBuf};
@@ -61,6 +61,9 @@ enum MigrationCommands {
         provider: ProviderArg,
         #[arg(long, default_value = "Migrations")]
         dir: PathBuf,
+        /// Skip the migration advisory lock (test/development only).
+        #[arg(long)]
+        no_lock: bool,
     },
     /// List migrations (local and applied)
     List {
@@ -202,7 +205,8 @@ async fn main() -> Result<(), EFError> {
                 connection,
                 provider,
                 dir,
-            } => cmd_apply(&connection, provider, &dir).await,
+                no_lock,
+            } => cmd_apply(&connection, provider, &dir, no_lock).await,
             MigrationCommands::List {
                 connection,
                 provider,
@@ -301,13 +305,25 @@ fn timestamped_migration_id(name: &str) -> EFResult<String> {
     Ok(format!("{seconds:010}_{sanitized}"))
 }
 
-async fn cmd_apply(connection: &str, provider: ProviderArg, dir: &PathBuf) -> EFResult<()> {
+async fn cmd_apply(
+    connection: &str,
+    provider: ProviderArg,
+    dir: &PathBuf,
+    no_lock: bool,
+) -> EFResult<()> {
     let p = create_provider(connection, provider)?;
     let dialect = p.migration_dialect();
     let store = MigrationStore::new(dir);
     let migrations = store.load_all()?;
     let engine = MigrationEngine::new(dialect);
-    let applied = engine.apply_pending(&*p, &migrations).await?;
+    let options = if no_lock {
+        MigrationLockOptions::disabled()
+    } else {
+        MigrationLockOptions::default()
+    };
+    let applied = engine
+        .apply_pending_with_options(&*p, &migrations, &options)
+        .await?;
     println!("Applied {} migration(s).", applied);
     Ok(())
 }
@@ -669,6 +685,53 @@ mod tests {
                 command: MigrationCommands::Capabilities { dialect },
             } => assert_eq!(dialect, DdlDialectArg::Postgres),
             _ => panic!("expected `migration capabilities`"),
+        }
+    }
+
+    #[test]
+    fn parses_apply_command_with_no_lock() {
+        let cli = Cli::try_parse_from([
+            "rust-ef",
+            "migration",
+            "apply",
+            "--connection",
+            "sqlite://./x.db",
+            "--no-lock",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Migration {
+                command:
+                    MigrationCommands::Apply {
+                        connection,
+                        dir,
+                        no_lock,
+                        ..
+                    },
+            } => {
+                assert_eq!(connection, "sqlite://./x.db");
+                assert_eq!(dir, PathBuf::from("Migrations"));
+                assert!(no_lock);
+            }
+            _ => panic!("expected `migration apply`"),
+        }
+    }
+
+    #[test]
+    fn apply_lock_is_enabled_by_default() {
+        let cli = Cli::try_parse_from([
+            "rust-ef",
+            "migration",
+            "apply",
+            "--connection",
+            "sqlite://./x.db",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Migration {
+                command: MigrationCommands::Apply { no_lock, .. },
+            } => assert!(!no_lock),
+            _ => panic!("expected `migration apply`"),
         }
     }
 }

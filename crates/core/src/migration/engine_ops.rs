@@ -6,12 +6,13 @@ use super::history::{
     create_migration_history_table_sql, seed_insert_sql, split_sql_statements,
     MigrationHistoryEntry,
 };
+use super::lock::{MigrationLockOptions, MIGRATION_LOCK_NAME};
 use super::schema_change::SchemaChange;
 use super::types::Migration;
 use crate::entity_snapshot::EntitySnapshot;
 use crate::error::{EFError, EFResult};
 use crate::metadata::EntityTypeMeta;
-use crate::provider::IDatabaseProvider;
+use crate::provider::{IAsyncConnection, IDatabaseProvider};
 
 /// Seed rows declared for one entity type, as produced by
 /// [`crate::model_builder::EntityTypeBuilder::has_data`].
@@ -100,12 +101,59 @@ impl MigrationEngine {
         provider: &dyn IDatabaseProvider,
         migration: &Migration,
     ) -> EFResult<()> {
+        self.apply_with_options(provider, migration, &MigrationLockOptions::default())
+            .await
+    }
+
+    /// Applies a migration under the given advisory-lock options.
+    ///
+    /// When the lock is enabled, the engine acquires the lock on a
+    /// provider-owned connection, runs the migration script on that same
+    /// connection, and releases the lock before returning. A lock wait timeout
+    /// means another instance holds the lock; the migration is treated as
+    /// already applied (`Ok`).
+    pub async fn apply_with_options(
+        &self,
+        provider: &dyn IDatabaseProvider,
+        migration: &Migration,
+        options: &MigrationLockOptions,
+    ) -> EFResult<()> {
         if self.is_applied(provider, &migration.id).await? {
             return Ok(());
         }
         self.ensure_history_table(provider).await?;
         let sql = migration.up_sql.replace("{migration_id}", &migration.id);
-        self.execute_script(provider, &sql).await
+
+        if !options.enabled {
+            return self.execute_script(provider, &sql).await;
+        }
+
+        let mut conn = provider.get_connection().await?;
+        if conn.as_migration_lock().is_none() {
+            // Provider without advisory-lock support: unlocked execution path.
+            return self.execute_script(provider, &sql).await;
+        }
+        let acquired = conn
+            .as_migration_lock()
+            .expect("lock port")
+            .try_acquire_migration_lock(MIGRATION_LOCK_NAME, options.timeout)
+            .await?;
+        if !acquired {
+            // Another instance holds the lock: it applies the pending migration.
+            return Ok(());
+        }
+        let statements = split_sql_statements(&sql, self.dialect);
+        let result = self
+            .execute_statements_on_conn(&mut conn, &statements)
+            .await;
+        // Release on the same connection that holds the lock. If DDL failed, the
+        // connection is discarded; server-side locks release on disconnect.
+        let _ = conn
+            .as_migration_lock()
+            .expect("lock port")
+            .release_migration_lock(MIGRATION_LOCK_NAME)
+            .await;
+        result
     }
 
     /// Idempotent code-first install: creates the full schema (tables, indexes
@@ -299,6 +347,57 @@ impl MigrationEngine {
         Ok(())
     }
 
+    /// Executes already-split statements on an already-acquired connection.
+    ///
+    /// Shares the atomicity rules of [`execute_statements`]: MySQL runs each
+    /// statement through the text protocol (DDL implicitly commits);
+    /// PostgreSQL/SQLite run the whole plan in one transaction and roll back on
+    /// failure. Used by the locked execution path so the advisory lock stays on
+    /// the same connection that runs the DDL.
+    async fn execute_statements_on_conn(
+        &self,
+        conn: &mut Box<dyn IAsyncConnection>,
+        statements: &[String],
+    ) -> EFResult<()> {
+        if statements.is_empty() {
+            return Ok(());
+        }
+
+        if self.dialect == MigrationDialect::MySql {
+            let mut executed: Vec<String> = Vec::with_capacity(statements.len());
+            for (index, statement) in statements.iter().enumerate() {
+                match conn.execute_ddl(statement).await {
+                    Ok(_) => executed.push(statement.clone()),
+                    Err(err) => {
+                        let failure = PartialMigrationFailure {
+                            executed,
+                            failed: statement.clone(),
+                            not_executed: statements[index + 1..].to_vec(),
+                            cause: err.to_string(),
+                        };
+                        return Err(
+                            EFError::migration(failure.to_string()).with_source(Box::new(failure))
+                        );
+                    }
+                }
+            }
+            return Ok(());
+        }
+
+        conn.begin_transaction().await?;
+        for statement in statements {
+            if let Err(err) = conn.execute(statement, &[]).await {
+                let _ = conn.rollback_transaction().await;
+                return Err(err);
+            }
+        }
+        if let Err(err) = conn.commit_transaction().await {
+            let _ = conn.rollback_transaction().await;
+            return Err(err);
+        }
+        Ok(())
+    }
+
     /// Reverts a migration using its Down SQL.
     ///
     /// Migrations produced by
@@ -377,6 +476,68 @@ impl MigrationEngine {
         provider: &dyn IDatabaseProvider,
         migrations: &[Migration],
     ) -> EFResult<usize> {
+        self.apply_pending_with_options(provider, migrations, &MigrationLockOptions::default())
+            .await
+    }
+
+    /// Applies all pending migrations under the given advisory-lock options.
+    ///
+    /// When the lock is enabled, one advisory lock guards the whole batch
+    /// instead of being acquired and released per migration.
+    pub async fn apply_pending_with_options(
+        &self,
+        provider: &dyn IDatabaseProvider,
+        migrations: &[Migration],
+        options: &MigrationLockOptions,
+    ) -> EFResult<usize> {
+        if !options.enabled {
+            return self.apply_pending_unlocked(provider, migrations).await;
+        }
+
+        let mut conn = provider.get_connection().await?;
+        if conn.as_migration_lock().is_none() {
+            return self.apply_pending_unlocked(provider, migrations).await;
+        }
+        let acquired = conn
+            .as_migration_lock()
+            .expect("lock port")
+            .try_acquire_migration_lock(MIGRATION_LOCK_NAME, options.timeout)
+            .await?;
+        if !acquired {
+            // Another instance holds the lock: it applies the pending batch.
+            return Ok(0);
+        }
+
+        let applied: std::collections::HashSet<String> = self
+            .get_applied_migrations(provider)
+            .await?
+            .into_iter()
+            .map(|e| e.migration_id)
+            .collect();
+        let mut count = 0usize;
+        for migration in migrations {
+            if applied.contains(&migration.id) {
+                continue;
+            }
+            self.apply_on_conn(&mut conn, provider, migration).await?;
+            count += 1;
+        }
+        // Release the batch lock on the same connection that acquired it.
+        let _ = conn
+            .as_migration_lock()
+            .expect("lock port")
+            .release_migration_lock(MIGRATION_LOCK_NAME)
+            .await;
+        Ok(count)
+    }
+
+    /// Unlocked batch apply: per-migration lock acquisition is skipped, and each
+    /// migration runs through the provider's normal execution path.
+    async fn apply_pending_unlocked(
+        &self,
+        provider: &dyn IDatabaseProvider,
+        migrations: &[Migration],
+    ) -> EFResult<usize> {
         let applied: std::collections::HashSet<String> = self
             .get_applied_migrations(provider)
             .await?
@@ -392,6 +553,22 @@ impl MigrationEngine {
             count += 1;
         }
         Ok(count)
+    }
+
+    /// Applies one migration on an already-acquired, already-locked connection.
+    async fn apply_on_conn(
+        &self,
+        conn: &mut Box<dyn IAsyncConnection>,
+        provider: &dyn IDatabaseProvider,
+        migration: &Migration,
+    ) -> EFResult<()> {
+        if self.is_applied(provider, &migration.id).await? {
+            return Ok(());
+        }
+        self.ensure_history_table(provider).await?;
+        let sql = migration.up_sql.replace("{migration_id}", &migration.id);
+        let statements = split_sql_statements(&sql, self.dialect);
+        self.execute_statements_on_conn(conn, &statements).await
     }
 
     /// Reverts the most recently applied migration from the given list.

@@ -78,7 +78,9 @@ pub mod prelude {
         INavigationSetter,
     };
     pub use crate::entity_snapshot::EntitySnapshot;
-    pub use crate::error::{DatabaseErrorInfo, EFError, EFErrorCode, EFResult};
+    pub use crate::error::{
+        retry_transient, DatabaseErrorInfo, EFError, EFErrorCode, EFResult, RetryPolicy,
+    };
     pub use crate::interceptor::{
         ISaveChangesInterceptor, MutableEntityEntry, MutableSaveChangesContext, SaveChangesContext,
         SaveChangesResultContext,

@@ -20,6 +20,7 @@ mod engine_ops;
 mod engine_sql;
 mod history;
 mod live_diff;
+mod lock;
 mod schema_change;
 mod snapshot;
 mod snapshot_io;
@@ -36,6 +37,10 @@ pub use history::{
 };
 pub use live_diff::{
     DiffSummary, DiffWarning, MigrationDiff, TableRebuild, WarningKind, WarningSeverity,
+};
+pub use lock::{
+    connection_migration_lock, IMigrationLock, MigrationLockOptions,
+    DEFAULT_MIGRATION_LOCK_TIMEOUT, MIGRATION_LOCK_NAME,
 };
 pub use snapshot::{build_registered_snapshot, save_registered_snapshot, write_snapshot};
 pub use snapshot_io::parse_model_snapshot_json;

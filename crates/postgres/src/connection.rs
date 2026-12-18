@@ -1,6 +1,8 @@
 use async_trait::async_trait;
 use rust_ef::error::EFResult;
+use rust_ef::migration::IMigrationLock;
 use rust_ef::provider::{DbValue, IAsyncConnection, IsolationLevel};
+use std::time::{Duration, Instant};
 use tokio_postgres::types::ToSql;
 
 use crate::error_map::map_pg_error;
@@ -145,6 +147,10 @@ impl IAsyncConnection for PostgresConnection {
         Ok(())
     }
 
+    fn as_migration_lock(&mut self) -> Option<&mut dyn IMigrationLock> {
+        Some(self)
+    }
+
     #[cfg(feature = "tracing")]
     fn set_slow_query_threshold(&mut self, threshold: std::time::Duration) {
         self.slow_query_threshold = Some(threshold);
@@ -156,6 +162,55 @@ impl IAsyncConnection for PostgresConnection {
         // the connection, and PostgreSQL rolls back on disconnect.
         let _ = deadpool_postgres::Client::take(this.client);
     }
+}
+
+#[async_trait::async_trait]
+impl IMigrationLock for PostgresConnection {
+    async fn try_acquire_migration_lock(
+        &mut self,
+        name: &str,
+        timeout: Duration,
+    ) -> EFResult<bool> {
+        let key = advisory_lock_key(name);
+        let deadline = Instant::now() + timeout;
+        loop {
+            let rows = self
+                .query("SELECT pg_try_advisory_lock($1)", &[DbValue::I64(key)])
+                .await?;
+            let acquired = rows
+                .first()
+                .and_then(|row| row.first())
+                .map(|value| matches!(value, DbValue::Bool(true)))
+                .unwrap_or(false);
+            if acquired {
+                return Ok(true);
+            }
+            if Instant::now() >= deadline {
+                return Ok(false);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    async fn release_migration_lock(&mut self, name: &str) -> EFResult<()> {
+        let key = advisory_lock_key(name);
+        self.query("SELECT pg_advisory_unlock($1)", &[DbValue::I64(key)])
+            .await?;
+        Ok(())
+    }
+}
+
+/// Stable 64-bit advisory-lock key derived from the lock name (FNV-1a).
+///
+/// `pg_advisory_lock` takes a `bigint` key; hashing the name keeps the lock
+/// database-global without relying on a sequence.
+fn advisory_lock_key(name: &str) -> i64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in name.as_bytes() {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash as i64
 }
 
 #[cfg(test)]

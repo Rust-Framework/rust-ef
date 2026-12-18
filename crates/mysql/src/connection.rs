@@ -1,10 +1,12 @@
 use async_trait::async_trait;
 use rust_ef::error::{EFError, EFResult};
+use rust_ef::migration::IMigrationLock;
 use rust_ef::provider::{DbValue, IAsyncConnection, IsolationLevel};
 use sqlx_core::executor::Executor;
 use sqlx_core::raw_sql::raw_sql;
 use sqlx_core::row::Row;
 use sqlx_mysql::MySql;
+use std::time::Duration;
 
 use crate::error_map::map_sqlx_error;
 
@@ -59,6 +61,49 @@ impl MySqlConnection {
             .await
             .map_err(|e| map_sqlx_error(e, "Execution error", sql))?;
         Ok(result.rows_affected())
+    }
+}
+
+#[async_trait::async_trait]
+impl IMigrationLock for MySqlConnection {
+    async fn try_acquire_migration_lock(
+        &mut self,
+        name: &str,
+        timeout: Duration,
+    ) -> EFResult<bool> {
+        // `GET_LOCK` is connection-bound: the lock releases automatically when
+        // this connection drops. The lock stays on this provider-owned
+        // connection and is never handed to the pool.
+        let rows = self
+            .query(
+                "SELECT GET_LOCK(?, ?)",
+                &[
+                    DbValue::String(name.to_string()),
+                    DbValue::F64(timeout.as_secs_f64()),
+                ],
+            )
+            .await?;
+        let Some(row) = rows.first() else {
+            return Ok(false);
+        };
+        // `GET_LOCK` returns 1 (acquired), 0 (wait timeout), NULL (error). The
+        // scalar may decode as integer, bool or string depending on the driver;
+        // match all three for the acquired case.
+        let acquired = match row.first() {
+            Some(DbValue::I64(1)) | Some(DbValue::I32(1)) | Some(DbValue::Bool(true)) => true,
+            Some(DbValue::String(s)) => s == "1",
+            _ => false,
+        };
+        Ok(acquired)
+    }
+
+    async fn release_migration_lock(&mut self, name: &str) -> EFResult<()> {
+        self.query(
+            "SELECT RELEASE_LOCK(?)",
+            &[DbValue::String(name.to_string())],
+        )
+        .await?;
+        Ok(())
     }
 }
 
@@ -154,6 +199,16 @@ impl IAsyncConnection for MySqlConnection {
     #[cfg(feature = "tracing")]
     fn set_slow_query_threshold(&mut self, threshold: std::time::Duration) {
         self.slow_query_threshold = Some(threshold);
+    }
+
+    fn as_migration_lock(&mut self) -> Option<&mut dyn IMigrationLock> {
+        Some(self)
+    }
+
+    async fn execute_ddl(&mut self, sql: &str) -> EFResult<u64> {
+        // MySQL's prepared-statement protocol rejects DDL (error 1295); run it
+        // through the text protocol on this same locked connection.
+        self.execute_raw(sql).await
     }
 
     fn discard(self: Box<Self>) {

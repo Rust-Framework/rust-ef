@@ -241,6 +241,28 @@ pub trait IAsyncConnection: Send + Sync {
     /// override to store the threshold for `QueryGuard` comparison.
     #[cfg(feature = "tracing")]
     fn set_slow_query_threshold(&mut self, _threshold: std::time::Duration) {}
+
+    /// Returns the migration advisory lock port for this connection, when the
+    /// provider implements server-side locks.
+    ///
+    /// The default returns `None`: third-party providers that do not support
+    /// advisory locks are unaffected, and the migration engine falls back to
+    /// the unlocked execution path. The lock handle is never exposed to the
+    /// pool (report §9.1).
+    fn as_migration_lock(&mut self) -> Option<&mut dyn crate::migration::IMigrationLock> {
+        None
+    }
+
+    /// Executes a DDL / transaction-control statement through the provider's
+    /// text protocol.
+    ///
+    /// The default delegates to [`execute`](Self::execute); providers whose
+    /// prepared-statement protocol rejects DDL (MySQL error 1295) override this
+    /// so the migration engine can run DDL on the same connection that holds
+    /// the advisory lock.
+    async fn execute_ddl(&mut self, sql: &str) -> EFResult<u64> {
+        self.execute(sql, &[]).await
+    }
 }
 
 /// The database provider abstraction.
