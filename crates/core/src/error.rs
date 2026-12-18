@@ -489,16 +489,15 @@ pub const DETAIL_UNAVAILABLE: &str = "the database is temporarily unavailable; r
 ///
 /// * `SQLSTATE` class `08` — connection exception;
 /// * `SQLSTATE` class `40` — serialization failure / deadlock;
-/// * `SQLSTATE` `57P01`/`57P02`/`57P03` — shutdown, crash, cannot connect;
+/// * `SQLSTATE` `57P0*` (operator intervention / shutdown / cannot connect /
+///   idle-session timeout) — all transient availability conditions;
 /// * MySQL vendor codes `1205` (lock wait timeout) / `1213` (deadlock);
 /// * SQLite has no SQLSTATE: its extended result code embeds the primary code
 ///   in the low byte (`SQLITE_BUSY = 5`, `SQLITE_LOCKED = 6`), so `5`/`6`
 ///   (including `261`/`517`/`262`) qualify.
 pub fn database_error_is_transient(info: &DatabaseErrorInfo) -> bool {
     if let Some(sqlstate) = info.sqlstate.as_deref() {
-        if sqlstate.starts_with("08")
-            || sqlstate.starts_with("40")
-            || matches!(sqlstate, "57P01" | "57P02" | "57P03")
+        if sqlstate.starts_with("08") || sqlstate.starts_with("40") || sqlstate.starts_with("57P0")
         {
             return true;
         }
@@ -575,7 +574,22 @@ impl RetryPolicy {
     /// Computes the next backoff from the previous one, applying the multiplier
     /// and the optional cap.
     fn next_backoff(&self, current: Duration) -> Duration {
-        let scaled = current.mul_f64(self.backoff_multiplier);
+        // `backoff_multiplier` is a public field: a NaN, negative, zero or
+        // infinite value must never panic `Duration::mul_f64` or produce a
+        // nonsensical wait. Non-finite/non-positive multipliers keep the
+        // current backoff; overflow saturates at the configured cap (or the
+        // maximum representable duration when uncapped).
+        if !self.backoff_multiplier.is_finite() || self.backoff_multiplier <= 0.0 {
+            return match self.max_backoff {
+                Some(cap) => current.min(cap),
+                None => current,
+            };
+        }
+        let scaled = current.as_secs_f64() * self.backoff_multiplier;
+        let scaled = match Duration::try_from_secs_f64(scaled) {
+            Ok(duration) => duration,
+            Err(_) => self.max_backoff.unwrap_or(Duration::MAX),
+        };
         match self.max_backoff {
             Some(cap) => scaled.min(cap),
             None => scaled,
@@ -873,6 +887,8 @@ mod tests {
             DatabaseErrorInfo::new("").with_sqlstate("08006"),
             DatabaseErrorInfo::new("").with_sqlstate("40001"),
             DatabaseErrorInfo::new("").with_sqlstate("57P01"),
+            DatabaseErrorInfo::new("").with_sqlstate("57P04"),
+            DatabaseErrorInfo::new("").with_sqlstate("57P05"),
             DatabaseErrorInfo::new("").with_code("1205"),
             DatabaseErrorInfo::new("").with_code("1213"),
             DatabaseErrorInfo::new("").with_code("5"),
@@ -979,6 +995,39 @@ mod tests {
             EFError::UniqueViolation { .. }
         ));
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn retry_backoff_tolerates_hostile_multiplier_values() {
+        let base = RetryPolicy::exponential(
+            4,
+            Duration::from_millis(100),
+            Some(Duration::from_millis(500)),
+        );
+        assert_eq!(
+            base.next_backoff(Duration::from_millis(100)),
+            Duration::from_millis(200)
+        );
+        assert_eq!(
+            base.next_backoff(Duration::from_millis(400)),
+            Duration::from_millis(500)
+        );
+
+        for hostile in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -2.0, 0.0] {
+            let mut policy = base;
+            policy.backoff_multiplier = hostile;
+            // Must not panic and must keep the wait bounded by the cap.
+            let next = policy.next_backoff(Duration::from_millis(100));
+            assert!(
+                next <= Duration::from_millis(500),
+                "hostile multiplier {hostile} produced {next:?}"
+            );
+        }
+
+        let mut uncapped = RetryPolicy::exponential(4, Duration::from_secs(60), None);
+        uncapped.backoff_multiplier = f64::MAX;
+        // Must not panic on overflow; saturates to a representable duration.
+        assert!(uncapped.next_backoff(Duration::from_secs(60)) >= Duration::from_secs(60));
     }
 
     #[tokio::test]

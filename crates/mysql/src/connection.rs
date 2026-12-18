@@ -71,15 +71,25 @@ impl IMigrationLock for MySqlConnection {
         name: &str,
         timeout: Duration,
     ) -> EFResult<bool> {
-        // `GET_LOCK` is connection-bound: the lock releases automatically when
-        // this connection drops. The lock stays on this provider-owned
-        // connection and is never handed to the pool.
+        // MySQL's `GET_LOCK` timeout is whole seconds: a fractional value such
+        // as 0.25 is truncated to 0 by the server (including MySQL 8.0), which
+        // would turn any sub-second wait into an immediate failure. Pass a
+        // whole-second timeout and round sub-second waits up so a short wait
+        // still waits (at most one second longer than requested).
+        let timeout_secs = if timeout.is_zero() {
+            0
+        } else {
+            timeout
+                .as_secs()
+                .saturating_add(u64::from(timeout.subsec_nanos() > 0))
+        };
+        let timeout_value = i64::try_from(timeout_secs).unwrap_or(i64::MAX);
         let rows = self
             .query(
                 "SELECT GET_LOCK(?, ?)",
                 &[
                     DbValue::String(name.to_string()),
-                    DbValue::F64(timeout.as_secs_f64()),
+                    DbValue::I64(timeout_value),
                 ],
             )
             .await?;
@@ -98,12 +108,28 @@ impl IMigrationLock for MySqlConnection {
     }
 
     async fn release_migration_lock(&mut self, name: &str) -> EFResult<()> {
-        self.query(
-            "SELECT RELEASE_LOCK(?)",
-            &[DbValue::String(name.to_string())],
-        )
-        .await?;
-        Ok(())
+        let rows = self
+            .query(
+                "SELECT RELEASE_LOCK(?)",
+                &[DbValue::String(name.to_string())],
+            )
+            .await?;
+        // RELEASE_LOCK returns 1 (released), 0 (not held by this connection)
+        // or NULL (lock does not exist). A 0/NULL means this connection no
+        // longer owns the lock it is supposed to release — surface it so the
+        // engine discards the connection instead of assuming a clean release.
+        let released = match rows.first().and_then(|row| row.first()) {
+            Some(DbValue::I64(1)) | Some(DbValue::I32(1)) | Some(DbValue::Bool(true)) => true,
+            Some(DbValue::String(s)) => s == "1",
+            _ => false,
+        };
+        if released {
+            Ok(())
+        } else {
+            Err(EFError::connection(format!(
+                "RELEASE_LOCK('{name}') did not release a lock held by this connection"
+            )))
+        }
     }
 }
 

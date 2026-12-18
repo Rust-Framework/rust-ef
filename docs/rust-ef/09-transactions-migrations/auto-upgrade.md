@@ -60,8 +60,10 @@ rust-ef migration apply --connection "$DATABASE_URL" --dir Migrations
   `executed`（已提交，按执行顺序）、`failed`（失败语句）和 `not_executed`（未执行）语句，
   据此可确定性地清理已创建对象或补跑剩余语句。同一语义适用于 `apply` / `revert` / `bootstrap`。
 - 并发发布：迁移默认持方言咨询锁（MySQL `GET_LOCK` / PostgreSQL `pg_advisory_lock`，SQLite 自身文件锁串行写），
-  多实例同时启动时只有一个执行迁移；获取不到锁即按"已由其他实例完成"跳过，不再竞争执行。
-  测试/本地开发可用 `rust-ef migration apply --no-lock` 关闭锁；生产多实例部署不要关闭。
+  多实例同时启动时只有一个执行迁移；未抢到锁的实例等待后**在同一连接上重读 history**：确认本次迁移（或整批）已记录才跳过，
+  仍待执行则返回迁移错误（不会把超时当成已完成而让实例在旧 schema 上启动）。持锁连接在执行 DDL 与读 history 期间不再向连接池借用第二个连接；
+  任何错误路径都会释放锁，释放失败则关闭该连接以释放服务端会话锁。MySQL `GET_LOCK` 只接受整秒超时，不足 1 秒的等待会向上取整到 1 秒，
+  不会退化为立即超时。测试/本地开发可用 `rust-ef migration apply --no-lock` 关闭锁（整批迁移全部走无锁路径）；生产多实例部署不要关闭。
 - 迁移 id 由 CLI 自动加 Unix 时间戳前缀，`load_all` 按 id 排序即创建顺序；`MigrationStore` 会拒绝 `../`、路径分隔符等不安全 id。
 
 ## 4. 各类变更的自动化程度

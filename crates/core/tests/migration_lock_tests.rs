@@ -11,6 +11,7 @@ use rust_ef::migration::{
     MIGRATION_LOCK_NAME,
 };
 use rust_ef::provider::{DbValue, IAsyncConnection, IDatabaseProvider, ISqlGenerator};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Trivial SQL generator used by the fake provider.
@@ -48,14 +49,24 @@ struct FakeConn {
     operations: Arc<Mutex<Vec<String>>>,
     acquire_result: bool,
     expose_lock: bool,
+    applied: Arc<AtomicBool>,
+    complete_on_timeout: bool,
 }
 
 impl FakeConn {
-    fn new(operations: Arc<Mutex<Vec<String>>>, acquire_result: bool, expose_lock: bool) -> Self {
+    fn new(
+        operations: Arc<Mutex<Vec<String>>>,
+        acquire_result: bool,
+        expose_lock: bool,
+        applied: Arc<AtomicBool>,
+        complete_on_timeout: bool,
+    ) -> Self {
         Self {
             operations,
             acquire_result,
             expose_lock,
+            applied,
+            complete_on_timeout,
         }
     }
 }
@@ -71,7 +82,14 @@ impl IAsyncConnection for FakeConn {
     }
 
     async fn query(&mut self, _sql: &str, _params: &[DbValue]) -> EFResult<Vec<Vec<DbValue>>> {
-        // Empty history: the migration is pending.
+        // A fake history read: `applied` simulates the migration being recorded
+        // by another instance; empty means the migration is still pending.
+        if self.applied.load(Ordering::SeqCst) {
+            return Ok(vec![vec![
+                DbValue::String("0001_Init".to_string()),
+                DbValue::String("test".to_string()),
+            ]]);
+        }
         Ok(Vec::new())
     }
 
@@ -124,6 +142,10 @@ impl IMigrationLock for FakeConn {
             .lock()
             .expect("operations lock")
             .push(format!("lock:{name}"));
+        if !self.acquire_result && self.complete_on_timeout {
+            // The other instance records the migration before our wait expires.
+            self.applied.store(true, Ordering::SeqCst);
+        }
         Ok(self.acquire_result)
     }
 
@@ -141,15 +163,33 @@ struct FakeProvider {
     ddl: Arc<Mutex<Vec<String>>>,
     acquire_result: bool,
     expose_lock: bool,
+    applied: Arc<AtomicBool>,
+    complete_on_timeout: bool,
 }
 
 impl FakeProvider {
     fn new(operations: Arc<Mutex<Vec<String>>>, acquire_result: bool, expose_lock: bool) -> Self {
+        Self::build(operations, acquire_result, expose_lock, false, false)
+    }
+
+    fn completes_during_wait(operations: Arc<Mutex<Vec<String>>>) -> Self {
+        Self::build(operations, false, true, false, true)
+    }
+
+    fn build(
+        operations: Arc<Mutex<Vec<String>>>,
+        acquire_result: bool,
+        expose_lock: bool,
+        applied: bool,
+        complete_on_timeout: bool,
+    ) -> Self {
         Self {
             operations,
             ddl: Arc::new(Mutex::new(Vec::new())),
             acquire_result,
             expose_lock,
+            applied: Arc::new(AtomicBool::new(applied)),
+            complete_on_timeout,
         }
     }
 }
@@ -165,6 +205,8 @@ impl IDatabaseProvider for FakeProvider {
             self.operations.clone(),
             self.acquire_result,
             self.expose_lock,
+            self.applied.clone(),
+            self.complete_on_timeout,
         )))
     }
 
@@ -235,21 +277,71 @@ async fn apply_acquires_lock_executes_and_releases() {
 }
 
 #[tokio::test]
-async fn apply_skips_when_lock_held_by_another_instance() {
+async fn apply_errors_when_lock_timed_out_and_migration_still_pending() {
     let operations = Arc::new(Mutex::new(Vec::new()));
     let provider = FakeProvider::new(operations.clone(), false, true);
     let engine = MigrationEngine::new(MigrationDialect::Sqlite);
 
-    let result = engine.apply(&provider, &migration("0001_Init", "t1")).await;
-    // Lock timeout: another instance holds it, so the migration is skipped as
-    // already applied instead of failing or competing for the lock.
-    assert!(result.is_ok(), "expected skip, got {result:?}");
+    let error = engine
+        .apply(&provider, &migration("0001_Init", "t1"))
+        .await
+        .expect_err("a lock timeout with an unrecorded migration must not report success");
+    assert!(
+        matches!(error, rust_ef::error::EFError::Migration(..)),
+        "expected EFError::Migration, got {error:?}"
+    );
 
     let operations = operations.lock().expect("operations lock").clone();
     assert!(
-        !operations.iter().any(|op| op.starts_with("execute:")),
-        "no DDL runs when the lock is held by another instance: {operations:?}"
+        !operations
+            .iter()
+            .any(|op| op.starts_with("execute:") && !op.contains("__ef_migrations_history")),
+        "no migration DDL runs when the lock is held by another instance: {operations:?}"
     );
+}
+
+#[tokio::test]
+async fn apply_skips_when_lock_timed_out_after_other_instance_recorded_it() {
+    let operations = Arc::new(Mutex::new(Vec::new()));
+    // Lock still held at timeout, but the other instance recorded the migration
+    // while we waited: the migration is genuinely complete, so skip.
+    let provider = FakeProvider::completes_during_wait(operations.clone());
+    let engine = MigrationEngine::new(MigrationDialect::Sqlite);
+
+    engine
+        .apply(&provider, &migration("0001_Init", "t1"))
+        .await
+        .expect("an already recorded migration is skipped on lock timeout");
+
+    let operations = operations.lock().expect("operations lock").clone();
+    assert!(
+        operations.iter().any(|op| op.starts_with("lock:")),
+        "the timeout branch is exercised: {operations:?}"
+    );
+    assert!(
+        !operations
+            .iter()
+            .any(|op| op.starts_with("execute:") && !op.contains("__ef_migrations_history")),
+        "no migration DDL runs when the history row already exists: {operations:?}"
+    );
+}
+
+#[tokio::test]
+async fn apply_pending_treats_timeout_as_done_only_when_all_recorded() {
+    let operations = Arc::new(Mutex::new(Vec::new()));
+    let provider = FakeProvider::completes_during_wait(operations);
+    let engine = MigrationEngine::new(MigrationDialect::Sqlite);
+
+    // The fake only records "0001_Init": a batch containing 0002_AddIdx is
+    // still pending after the timeout and must fail rather than return 0.
+    let err = engine
+        .apply_pending(
+            &provider,
+            &[migration("0001_Init", "t1"), migration("0002_AddIdx", "t2")],
+        )
+        .await
+        .expect_err("an unrecorded migration in the batch must not be skipped as done");
+    assert!(matches!(err, rust_ef::error::EFError::Migration(..)));
 }
 
 #[tokio::test]

@@ -73,9 +73,15 @@ pub trait IMigrationLock: Send + Sync {
     /// Attempts to acquire the named lock on this connection, waiting up to
     /// `timeout`.
     ///
+    /// MySQL `GET_LOCK` only accepts whole seconds, so a sub-second timeout is
+    /// rounded up to the next whole second by the MySQL implementation (a
+    /// fractional timeout is never treated as zero). PostgreSQL and SQLite
+    /// honor `timeout` directly.
+    ///
     /// Returns `Ok(true)` when acquired. Returns `Ok(false)` when the wait
-    /// timed out: another instance holds the lock, and the caller treats the
-    /// migration as already applied instead of competing for it.
+    /// timed out: another instance still holds the lock. The caller must not
+    /// treat that as migration success unless the history table (read on this
+    /// same connection) records the migration.
     async fn try_acquire_migration_lock(&mut self, name: &str, timeout: Duration)
         -> EFResult<bool>;
 

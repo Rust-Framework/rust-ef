@@ -348,6 +348,29 @@ async fn assert_structured_driver_error(provider: &dyn IDatabaseProvider, sql: &
     }
 }
 
+/// Drops the shared parity fixtures and their migration history row so the
+/// introspection test is re-runnable in any order (the aggregate test drops and
+/// recreates `parity_aggregates` with a different column type).
+async fn reset_parity_schema(ctx: &mut DbContext) {
+    for table in [
+        "parity_products",
+        "parity_categories",
+        "parity_aggregates",
+        "ef_long_identifier_acceptance_table_name_for_release",
+    ] {
+        let _ = ctx
+            .provider()
+            .execute_migration_command(&format!("DROP TABLE IF EXISTS {table}"))
+            .await;
+    }
+    let _ = ctx
+        .provider()
+        .execute_migration_command(
+            "DELETE FROM __ef_migrations_history WHERE migration_id = 'provider_parity_init'",
+        )
+        .await;
+}
+
 #[tokio::test]
 #[ignore = "requires a MySQL server (RUST_EF_MYSQL_URL); run with --ignored"]
 async fn mysql_introspection_matches_the_migrated_model() {
@@ -360,6 +383,7 @@ async fn mysql_introspection_matches_the_migrated_model() {
     let mut ctx = DbContext::from_options(&options).expect("context");
     let metas = ctx.model().build();
     let engine = MigrationEngine::new(MigrationDialect::MySql);
+    reset_parity_schema(&mut ctx).await;
     let migration = engine
         .generate("provider_parity_init", &metas, &None)
         .expect("generate migration");
@@ -403,6 +427,7 @@ async fn postgres_introspection_matches_the_migrated_model() {
     let mut ctx = DbContext::from_options(&options).expect("context");
     let metas = ctx.model().build();
     let engine = MigrationEngine::new(MigrationDialect::Postgres);
+    reset_parity_schema(&mut ctx).await;
     let migration = engine
         .generate("provider_parity_init", &metas, &None)
         .expect("generate migration");

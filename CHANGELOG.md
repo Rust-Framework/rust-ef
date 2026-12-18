@@ -48,8 +48,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - MySQL `GET_LOCK(name, timeout)` / `RELEASE_LOCK(name)`，锁绑定在 provider 持有的
     同一连接上，断连自动释放；PostgreSQL `pg_try_advisory_lock` /
     `pg_advisory_unlock`（FNV-1a 64 位键）；SQLite 自身文件锁串行化写，端口为空实现。
-  - 等待超时返回"已由其他实例完成"语义：获取不到锁时跳过本次迁移（`Ok`），不再竞争
-    执行。整批迁移只取一次锁，DDL 在持锁连接上执行。
+  - 等待超时不再无条件视为完成：锁获取失败时在**同一持锁连接**上重读 history，
+    仅当本次迁移（或整批）已记录才跳过；仍待执行则返回 `EFError::Migration`，
+    避免实例在未迁移的 schema 上误报成功。整批迁移只取一次锁，DDL 与 history 的
+    读写都在持锁连接上进行（连接池上限为 1 也不会因再借连接而死锁）；任何错误路径
+    都释放锁，释放失败则丢弃（关闭）该连接以释放服务端会话锁。
+  - MySQL `GET_LOCK` 超时按整秒传递（服务端会截断小数）：不足 1 秒的等待向上取整，
+    不会退化为立即超时；`RELEASE_LOCK` 返回未持有时视为释放失败。
+  - `apply_pending_with_options` 禁用锁时真正走无锁路径（不再逐条回落到默认加锁的
+    `apply`）。
   - 锁端口经 `IAsyncConnection::as_migration_lock()` 暴露，默认 `None`，第三方 provider
     不受影响；MySQL DDL 经 `execute_ddl()` 文本协议在持锁连接上执行。
 - **瞬时错误分类与有界重试（E-06）**
@@ -60,6 +67,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `retry_transient(op, policy)`：仅重试瞬时错误，尝试次数与退避有界，非瞬时错误立即
     返回。
   - `UniqueViolation` 类型化冲突（既有变体，本次随分类核对并补充离线覆盖）。
+- **真实 MySQL 集成测试**（`crates/core/tests/mysql_migration_lock_tests.rs`，需
+  `RUST_EF_MYSQL_URL`，未设置时跳过）：同连接绑定/等待超时/释放与断开释放、两实例并发
+  `apply` 恰执行一次且不泄漏池内锁、等待超时（待执行报错 / 已完成跳过）、真实
+  `UniqueViolation`、真实 InnoDB 1205 锁等待超时的 `is_transient()` 与 `retry_transient` 重试。
 
 ### 兼容性
 
