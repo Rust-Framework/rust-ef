@@ -10,7 +10,7 @@
     "demoUrl": "",
     "featured": true,
     "sortOrder": 1,
-    "version": "2.13.0",
+    "version": "2.14.0",
     "language": "zh-CN",
     "author": "RF Team",
     "foreword": "FOREWORD.md",
@@ -399,7 +399,7 @@
             {
               "id": "performance-tips",
               "title": "性能优化技巧",
-              "summary": "查询策略、批量操作与连接管理",
+              "summary": "查询策略、批量操作、连接管理与 query_stats() 查询预算/N+1 断言",
               "readingTime": 10,
               "difficulty": "advanced"
             },

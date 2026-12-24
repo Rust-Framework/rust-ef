@@ -36,8 +36,8 @@ It is **not** a query-builder-only crate and **not** a thin SQL wrapper: relatio
 
 ```toml
 [dependencies]
-rust-ef = "2.13"
-rust-ef-sqlite = "2.13"
+rust-ef = "2.14"
+rust-ef-sqlite = "2.14"
 rust-dix = "1.3"
 tokio = { version = "1", features = ["full"] }
 ```

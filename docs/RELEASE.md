@@ -13,9 +13,9 @@ rust-ef-macros  →  rust-ef  →  rust-ef-sqlite / rust-ef-postgres / rust-ef-m
 
 依赖方必须先于被依赖方发布；`rust-ef-cli` 与 examples 设置 `publish = false`，不发布。
 
-**跨仓顺序：先 rust-ef 2.13.0，后 rust-webx 2.12.0。** rust-webx 工作区用
-`rust-ef = "2.13"` 的 semver 范围（可解析到 2.13.x）以在 ORM 发布前保持
-`Cargo.lock` 可解析，但下游只有在 2.13.0 已出现在 crates.io 之后才能完成发布构建；
+**跨仓顺序：先 rust-ef 2.14.0，后 rust-webx 2.15.0。** rust-webx 工作区用
+`rust-ef = "2.13"` 的 semver 范围（已含 2.14.x）以在 ORM 发布前保持
+`Cargo.lock` 可解析，但下游只有在 2.14.0 已出现在 crates.io 之后才能完成发布构建；
 反过来先发 rust-webx 会让它的 crates.io 制品依赖一个尚不存在的版本。
 配对验证的用法与证据边界见 rust-webx 仓库的
 `scripts/check-pairing-rust-ef.sh` 与 `docs/design/compatibility.md` §4（本地
@@ -70,7 +70,7 @@ cargo publish -p rust-ef-macros --dry-run    # 含 verify 构建；依赖方需�
 cargo package -p rust-ef --no-verify --list  # 确认 README.md / Cargo.toml 在包内
 ```
 
-> 依赖方（`rust-ef` / providers）的完整 `cargo package` verify 需要其 2.13.0
+> 依赖方（`rust-ef` / providers）的完整 `cargo package` verify 需要其 2.14.0
 > 依赖已存在于 crates.io；这由发布工作流按顺序执行 `cargo publish` 时完成。
 > 另有独立消费工程演练覆盖严格 scope / owned 解析 / 建表 / 写入 / 查询 / `dispose()`。
 
@@ -80,14 +80,13 @@ cargo package -p rust-ef --no-verify --list  # 确认 README.md / Cargo.toml 在
 - [ ] 工作区 `Cargo.toml` 的 `version` 与所有内部依赖版本一致
 - [ ] `rust-version`（当前 1.95）与实际构建工具链匹配
 - [ ] `docs/rust-ef/INDEX.json` 与 README 中的版本号已更新
-- [ ] 迁移指南/升级说明（当前 `docs/v2.13-migration-guide.md`）已更新；与配对发布说明
-      （rust-webx 2.12.0）无版本串冲突
+- [ ] 迁移指南/升级说明：2.14 为纯加性发布，无需迁移指南（历史指南保留在 `docs/v2.*-migration-guide.md`）；与配对发布说明（rust-webx 2.15.0）无版本串冲突
 
 ## 3. 打 tag 并发布
 
 ```bash
-git tag -a v2.13.0 -m "rust-ef 2.13.0"
-git push origin v2.13.0        # 触发 Publish workflow
+git tag -a v2.14.0 -m "rust-ef 2.14.0"
+git push origin v2.14.0        # 触发 Publish workflow
 ```
 
 工作流要求仓库 secret `CARGO_REGISTRY_TOKEN`（crates.io API token）。
@@ -106,10 +105,13 @@ git push origin v2.13.0        # 触发 Publish workflow
 ## 4. 发布后核验
 
 ```bash
+# 2.14.0 发布（2026-12-24）已由本地发布流程执行；tag 推送触发本工作流时
+# 已发布的 crate 会按 crates.io API 幂等跳过。
+
 # 所有 crate 均可见（crates.io API 需要自定义 User-Agent）
 UA="rust-ef-release-check (https://github.com/Rust-Framework/rust-ef)"
 for c in rust-ef-macros rust-ef rust-ef-sqlite rust-ef-postgres rust-ef-mysql; do
-  curl -fsS -A "$UA" "https://crates.io/api/v1/crates/$c/2.13.0" > /dev/null && echo "$c ok"
+  curl -fsS -A "$UA" "https://crates.io/api/v1/crates/$c/2.14.0" > /dev/null && echo "$c ok"
 done
 
 # 干净环境消费
@@ -128,7 +130,7 @@ cargo check --manifest-path /path/to/fresh-project/Cargo.toml
 
 - 已发布版本不可删除，只能 **yank**：
   ```bash
-  cargo yank --version 2.13.0 <crate>
+  cargo yank --version 2.14.0 <crate>
   ```
 - 依赖方按 **发布逆序** yank（先用 patch 版本修复）；`rust-ef 2.6.x + rust-dix 1.0.x`
   是 2.9 之前的稳定组合。

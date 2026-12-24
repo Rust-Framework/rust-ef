@@ -9,6 +9,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.14.0] — 2026-12-24 — 每 DbContext 查询计数（R3 剩余缺口）
+
+> 一句话：池级 `slow_query_total` 只能看超阈值的慢查询，无法回答"这个接口发出了几条读、几条写"。本版本在 `DbContext` 上补齐按上下文分离读/写语句的计数器，供请求级查询预算与 N+1 回归断言使用；不新增异步观察端口，不触碰共享 provider 的池指标。
+
+#### English
+
+##### Added
+
+- **Per-`DbContext` query statement counters.** `DbContext::query_stats(&self) -> QueryStats` returns a snapshot that separates reads from writes: `select_count` counts `IAsyncConnection::query` calls (ORM reads, including `include` / navigation batch loads and internal readback SELECTs); `execute_count` counts `execute` calls (INSERT / UPDATE / DELETE and bulk DML). `reset_query_stats(&mut self)` resets both counters, intended for tests and benchmarks.
+- **Session-level aggregation.** The counters live on the `Session` owned by one `DbContext`. Every connection handed out by `Session::get_connection` — the transaction `SessionConnection` and the pooled out-of-transaction connection — shares one `Arc<AtomicU64>` pair; `SessionProvider::get_connection` routes through the same path. Begin / commit / rollback / savepoint / isolation control statements and migration DDL are not counted.
+- **Independent of tracing and pool metrics.** The counters are relaxed `AtomicU64` increments: no heap allocation, logging, `Vec`, or string on the hot path, and they compile and run with or without the `tracing` feature. They do not reuse the provider's `PoolMetricsRecorder` and do not feed `PoolMetricsSnapshot` (e.g. `slow_query_total`). `QueryStats` is `Copy` / `Debug` / `PartialEq` / `Eq` / `Default` with public `select_count` / `execute_count` fields, re-exported from `rust_ef::observability` and the prelude.
+- **Provider bookkeeping stays out of the counters.** Migration DDL, seed data and migration-history probes are issued through the session's raw write provider, so `ensure_created` / `bootstrap` / `apply_pending` / `ensure_deleted` never add to request-level counters. `SessionProvider::pool_metrics()` now forwards the underlying provider snapshot, keeping pool metrics observable through `ctx.provider()` without the counters writing to them. Covered paths: ORM reads, `include` batch loads, raw SQL reads (`sql_query` / `sql_query_rows`), `save_changes`, `execute_update` / `execute_delete`, batch INSERT, transaction commit and rollback, and concurrent contexts.
+
+##### Compatibility
+
+- Purely additive: no existing public struct gains a field and no enum gains a variant; existing `match` expressions and default behavior are unchanged. The wrapper fully delegates the `IAsyncConnection` surface — including the tracing-gated `set_slow_query_threshold`, `discard`, migration lock, and DDL methods — so the three providers keep identical behavior.
+
+#### 简体中文
+
+##### 新增
+
+- **每 `DbContext` 查询语句计数**：`DbContext::query_stats(&self) -> QueryStats` 返回只读/写分离的快照。`select_count` 统计 `IAsyncConnection::query` 调用次数（ORM 读取，含 `include` / 导航批量加载与内部回填 SELECT）；`execute_count` 统计 `execute` 调用次数（INSERT / UPDATE / DELETE 与批量 DML）。`reset_query_stats(&mut self)` 重置两个计数器，供测试与基准使用。
+- **会话层汇聚**：计数器挂在单个 `DbContext` 持有的 `Session` 上。`Session::get_connection` 发出的每条连接——事务内 `SessionConnection` 与事务外池连接——共享同一对 `Arc<AtomicU64>`；`SessionProvider::get_connection` 走同一路径。`begin` / `commit` / `rollback` / savepoint / 隔离级别等控制语句与迁移 DDL 不计入。
+- **独立于 tracing 与池指标**：计数为 Relaxed `AtomicU64` 递增，热路径无堆分配、无日志、无 `Vec`、无字符串；编译与运行均不依赖 `tracing` feature。不复用 provider 的 `PoolMetricsRecorder`，不写入 `PoolMetricsSnapshot`（如 `slow_query_total`）。`QueryStats` 为 `Copy` / `Debug` / `PartialEq` / `Eq` / `Default`，公开 `select_count` / `execute_count` 字段，并从 `rust_ef::observability` 与 prelude 导出。
+- **provider 簿记语句不计入请求计数**：迁移 DDL、种子数据与迁移历史探测经会话的原始写 provider 执行，`ensure_created` / `bootstrap` / `apply_pending` / `ensure_deleted` 不会增加请求级计数器。`SessionProvider::pool_metrics()` 现在转发底层 provider 快照，`ctx.provider()` 可观测池指标且计数器不会写入其中。已覆盖路径：ORM 读取、`include` 批量加载、raw SQL 读取（`sql_query` / `sql_query_rows`）、`save_changes`、`execute_update` / `execute_delete`、批量 INSERT、事务提交与回滚、并发上下文。
+
+##### 兼容性
+
+- 纯增量：既有公开结构体不加字段、枚举不加变体；既有 `match` 与默认行为不变。包装层完整委托 `IAsyncConnection` 全部方法（含 tracing feature 门控的 `set_slow_query_threshold`、`discard`、迁移锁与 DDL 方法），三个 provider 行为保持一致。
+
+---
+
 ## [2.13.0] — 2026-12-18 — 迁移生产化：连接池/指标、模型分区、迁移门控与并发锁
 
 > 一句话：统一各 provider 的连接池配置旋钮，补齐低基数池指标与慢查询脱敏；打通共享表白名单的自动推导，并把启动门控的最小版本从等值匹配修正为语义化版本比较。未启用新能力时既有行为保持不变，公开结构体不加字段、枚举不加变体，不新增依赖/传输。
