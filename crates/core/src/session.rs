@@ -8,17 +8,60 @@
 //! acquired a different pooled connection, so they could not see uncommitted
 //! writes and committed immediately outside the transaction.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use tokio::sync::Mutex;
 
 use crate::error::{EFError, EFResult};
-use crate::migration::MigrationDialect;
+use crate::migration::{IMigrationLock, MigrationDialect};
+use crate::observability::QueryStats;
 use crate::provider::{
     DbValue, IAsyncConnection, IDatabaseProvider, ISqlGenerator, IsolationLevel,
 };
 use crate::uow::{new_shared_hooks, SharedTxnHooks};
+
+/// Per-session relaxed statement counters, shared by every connection handed
+/// out for this session.
+///
+/// Held behind an `Arc`; each connection wrapper holds one clone of the same
+/// handle, so recording on any wrapper updates one shared counter without a
+/// second allocation. Updates are relaxed atomics: this is a best-effort
+/// operational/test signal, not a transactional counter.
+pub(crate) struct SessionCounters {
+    select: AtomicU64,
+    execute: AtomicU64,
+}
+
+impl SessionCounters {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            select: AtomicU64::new(0),
+            execute: AtomicU64::new(0),
+        })
+    }
+
+    fn record_select(&self) {
+        self.select.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn record_execute(&self) {
+        self.execute.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn snapshot(&self) -> QueryStats {
+        QueryStats {
+            select_count: self.select.load(Ordering::Relaxed),
+            execute_count: self.execute.load(Ordering::Relaxed),
+        }
+    }
+
+    fn reset(&self) {
+        self.select.store(0, Ordering::Relaxed);
+        self.execute.store(0, Ordering::Relaxed);
+    }
+}
 
 /// The connection slot shared by the transaction handle and every
 /// [`SessionConnection`] clone.
@@ -70,6 +113,9 @@ impl Drop for SharedTxn {
 pub(crate) struct Session {
     write: Arc<dyn IDatabaseProvider>,
     txn: Mutex<Option<Arc<SharedTxn>>>,
+    /// Per-context read/write statement counters. Independent of the shared
+    /// provider's pool metrics.
+    counters: Arc<SessionCounters>,
     /// Post-commit / post-rollback hooks for the active unit of work.
     hooks: SharedTxnHooks,
 }
@@ -79,13 +125,40 @@ impl Session {
         Self {
             write,
             txn: Mutex::new(None),
+            counters: SessionCounters::new(),
             hooks: new_shared_hooks(),
         }
+    }
+
+    /// Snapshot of this session's read/write statement counters.
+    pub(crate) fn query_stats(&self) -> QueryStats {
+        self.counters.snapshot()
+    }
+
+    /// Resets this session's read/write statement counters to zero.
+    pub(crate) fn reset_query_stats(&self) {
+        self.counters.reset();
+    }
+
+    /// Shared counter handle, for the transaction facade handed to
+    /// `save_changes()`.
+    pub(crate) fn counters(&self) -> &Arc<SessionCounters> {
+        &self.counters
     }
 
     /// Shared hook registry for this session.
     pub(crate) fn hooks(&self) -> &SharedTxnHooks {
         &self.hooks
+    }
+
+    /// The raw write provider, bypassing the per-session counting facade.
+    ///
+    /// Used only for provider-level bookkeeping (migration DDL, schema
+    /// introspection, seed data) that must not land in the request-level
+    /// statement counters. Business statements always go through
+    /// [`Self::get_connection`].
+    pub(crate) fn raw_provider(&self) -> &dyn IDatabaseProvider {
+        &*self.write
     }
 
     /// Runs after-commit hooks after a successful commit.
@@ -153,8 +226,17 @@ impl Session {
     pub(crate) async fn get_connection(&self) -> EFResult<Box<dyn IAsyncConnection>> {
         let shared = self.txn.lock().await.clone();
         match shared {
-            Some(shared) => Ok(Box::new(SessionConnection::new(shared))),
-            None => self.write.get_connection().await,
+            Some(shared) => Ok(Box::new(SessionConnection::new(
+                shared,
+                Arc::clone(&self.counters),
+            ))),
+            None => {
+                let inner = self.write.get_connection().await?;
+                Ok(Box::new(CountingConnection::new(
+                    inner,
+                    Arc::clone(&self.counters),
+                )))
+            }
         }
     }
 }
@@ -166,17 +248,19 @@ impl Session {
 /// for the duration of one statement and is cheap to clone per statement.
 pub(crate) struct SessionConnection {
     shared: Arc<SharedTxn>,
+    counters: Arc<SessionCounters>,
 }
 
 impl SessionConnection {
-    pub(crate) fn new(shared: Arc<SharedTxn>) -> Self {
-        Self { shared }
+    pub(crate) fn new(shared: Arc<SharedTxn>, counters: Arc<SessionCounters>) -> Self {
+        Self { shared, counters }
     }
 }
 
 #[async_trait]
 impl IAsyncConnection for SessionConnection {
     async fn execute(&mut self, sql: &str, params: &[DbValue]) -> EFResult<u64> {
+        self.counters.record_execute();
         let mut guard = self.shared.conn.lock().await;
         let conn = guard
             .as_mut()
@@ -185,6 +269,7 @@ impl IAsyncConnection for SessionConnection {
     }
 
     async fn query(&mut self, sql: &str, params: &[DbValue]) -> EFResult<Vec<Vec<DbValue>>> {
+        self.counters.record_select();
         let mut guard = self.shared.conn.lock().await;
         let conn = guard
             .as_mut()
@@ -255,6 +340,85 @@ impl IAsyncConnection for SessionConnection {
     }
 }
 
+/// Pooled-connection wrapper that records `query` / `execute` calls on this
+/// session's counters before delegating to the underlying provider connection.
+///
+/// Transaction-control methods (begin / commit / rollback, savepoints, isolation)
+/// and DDL are forwarded directly to the inner connection: those statements
+/// must not be recorded as reads or writes on the per-context counters.
+pub(crate) struct CountingConnection {
+    inner: Box<dyn IAsyncConnection>,
+    counters: Arc<SessionCounters>,
+}
+
+impl CountingConnection {
+    fn new(inner: Box<dyn IAsyncConnection>, counters: Arc<SessionCounters>) -> Self {
+        Self { inner, counters }
+    }
+}
+
+#[async_trait]
+impl IAsyncConnection for CountingConnection {
+    async fn execute(&mut self, sql: &str, params: &[DbValue]) -> EFResult<u64> {
+        self.counters.record_execute();
+        self.inner.execute(sql, params).await
+    }
+
+    async fn query(&mut self, sql: &str, params: &[DbValue]) -> EFResult<Vec<Vec<DbValue>>> {
+        self.counters.record_select();
+        self.inner.query(sql, params).await
+    }
+
+    async fn begin_transaction(&mut self) -> EFResult<()> {
+        self.inner.begin_transaction().await
+    }
+
+    async fn begin_transaction_with(&mut self, level: IsolationLevel) -> EFResult<()> {
+        self.inner.begin_transaction_with(level).await
+    }
+
+    async fn commit_transaction(&mut self) -> EFResult<()> {
+        self.inner.commit_transaction().await
+    }
+
+    async fn rollback_transaction(&mut self) -> EFResult<()> {
+        self.inner.rollback_transaction().await
+    }
+
+    async fn create_savepoint(&mut self, name: &str) -> EFResult<()> {
+        self.inner.create_savepoint(name).await
+    }
+
+    async fn release_savepoint(&mut self, name: &str) -> EFResult<()> {
+        self.inner.release_savepoint(name).await
+    }
+
+    async fn rollback_to_savepoint(&mut self, name: &str) -> EFResult<()> {
+        self.inner.rollback_to_savepoint(name).await
+    }
+
+    async fn set_transaction_isolation(&mut self, level: IsolationLevel) -> EFResult<()> {
+        self.inner.set_transaction_isolation(level).await
+    }
+
+    fn as_migration_lock(&mut self) -> Option<&mut dyn IMigrationLock> {
+        self.inner.as_migration_lock()
+    }
+
+    async fn execute_ddl(&mut self, sql: &str) -> EFResult<u64> {
+        self.inner.execute_ddl(sql).await
+    }
+
+    #[cfg(feature = "tracing")]
+    fn set_slow_query_threshold(&mut self, threshold: std::time::Duration) {
+        self.inner.set_slow_query_threshold(threshold);
+    }
+
+    fn discard(self: Box<Self>) {
+        self.inner.discard();
+    }
+}
+
 /// `IDatabaseProvider` facade that routes every connection request through the
 /// owning `DbContext`'s [`Session`].
 pub(crate) struct SessionProvider {
@@ -291,6 +455,10 @@ impl IDatabaseProvider for SessionProvider {
 
     async fn introspect(&self) -> EFResult<Vec<crate::schema::DbTable>> {
         self.session.write.introspect().await
+    }
+
+    fn pool_metrics(&self) -> Option<crate::observability::PoolMetricsSnapshot> {
+        self.session.write.pool_metrics()
     }
 
     #[cfg(feature = "tracing")]

@@ -99,6 +99,42 @@ impl IPoolMetrics for HostMetrics {
 
 未注入端口时默认使用 `NoopPoolMetrics`，记录为空操作，不产生任何外部副作用。
 
+## 每 DbContext 查询计数（`QueryStats`）
+
+池指标回答"这个provider借出了多少连接、有多少慢查询"；`DbContext::query_stats()` 回答"这个上下文（通常对应一个请求）发出了多少条读、多少条写"，用于请求级查询预算与 N+1 回归断言。
+
+| 字段 | 含义 |
+|------|------|
+| `select_count` | `IAsyncConnection::query` 调用次数：ORM 读取（`to_list` / `find` / `first`、`count`、`any`）、`include` / 导航批量加载，以及 ORM 内部回填 SELECT |
+| `execute_count` | `IAsyncConnection::execute` 调用次数：INSERT / UPDATE / DELETE 与批量 DML、`save_changes()` 写入 |
+
+```rust
+use rust_ef::prelude::*;
+
+// 请求处理结束后读取本上下文的语句计数
+let stats = ctx.query_stats();
+println!("reads={}, writes={}", stats.select_count, stats.execute_count);
+
+// 测试 / 基准里可先清零，再断言本轮语句数
+ctx.reset_query_stats();
+let items = ctx.set::<Blog>().query().to_list().await?;
+let stats = ctx.query_stats();
+assert_eq!(stats.select_count, 1);
+assert_eq!(stats.execute_count, 0);
+```
+
+计数语义：
+
+- 计数挂在单个 `DbContext` 持有的会话上，事务内语句（`use_transaction` / `begin_transaction`）与事务外语句走同一条汇聚路径，提交后累计值仍然可见；两个上下文互不共享计数器。`ctx.provider()` 暴露的句柄仍是这个会话门面，经它借出的连接同样计数；框架不提供绕过门面的公开 raw 直连入口（在测试里直接自建 provider 拿到的驱动连接不共享本上下文计数器）。
+- 按语句路径归属：
+  - `sql_query` / `sql_query_rows` 是 raw SELECT，走 `query`，计入 `select_count`；`DbContext` 不暴露公开的 raw 写入口，写语句只经 `save_changes`、`execute_update`、`execute_delete`，计入 `execute_count`。
+  - `execute_update` / `execute_delete` 各计一条 `execute`，不计 `select`。
+  - 批量 INSERT 按实际发出的语句条数计：多行合并成一条 multi-value INSERT 计一条 `execute`；自增主键回填那条内部 SELECT（SQLite `last_insert_rowid()` / MySQL `LAST_INSERT_ID()`，PostgreSQL `RETURNING`）计入 `select_count`。
+- 事务内已发出的语句在回滚后仍保留在计数器上：`use_transaction` 返回 `Err` 或显式 `rollback()` 不会清零累计值；`BEGIN` / `COMMIT` / `ROLLBACK`、savepoint、隔离级别等控制语句不计。
+- 迁移与种子走 provider 级通道：`ensure_created` / `bootstrap` / `migrate` / `ensure_deleted` 及其种子数据、迁移历史探测语句不计入请求级计数器。
+- 计数器是 Relaxed `AtomicU64` 递增，best-effort 的操作/测试信号，不是事务一致性快照；热路径无堆分配、无日志、无字符串，编译与运行均不依赖 `tracing` feature。断言时等本轮相关 future 全部 `await` 完成后再读快照，累计值即稳定可断言。
+- 计数器不接入共享 provider 的 `PoolMetricsRecorder`，不影响 `slow_query_total` / `acquire_total` 等池快照；后者由连接获取与慢查询路径自己维护，两者是不同层级的信号。
+
 ## 慢查询与日志脱敏
 
 - 慢查询阈值由 `DbContextOptions` 配置；每个查询经 `QueryGuard` 计时，达到阈值即计数并打一条 `warn` 级日志。

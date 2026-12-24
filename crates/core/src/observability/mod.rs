@@ -20,6 +20,7 @@ mod pool_guard;
 mod pool_metrics;
 mod pool_options;
 mod query_guard;
+mod query_stats;
 mod save_changes_guard;
 
 pub use pool_guard::PoolAcquireGuard;
@@ -28,4 +29,5 @@ pub use pool_metrics::{
 };
 pub use pool_options::PoolOptions;
 pub use query_guard::QueryGuard;
+pub use query_stats::QueryStats;
 pub use save_changes_guard::SaveChangesGuard;

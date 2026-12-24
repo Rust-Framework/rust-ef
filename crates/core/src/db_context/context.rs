@@ -21,6 +21,7 @@ use crate::interceptor::InterceptorPipeline;
 use crate::metadata::EntityTypeMeta;
 use crate::migration::{MigrationEngine, SeedData};
 use crate::model_builder::ModelBuilder;
+use crate::observability::QueryStats;
 use crate::provider::{DbValue, IDatabaseProvider, IsolationLevel};
 use crate::row::IRow;
 use crate::session::{Session, SessionConnection, SessionProvider};
@@ -195,7 +196,7 @@ impl DbContext {
         }
         let dialect = self.provider.migration_dialect();
         MigrationEngine::new(dialect)
-            .ensure_created(&*self.provider, &metas)
+            .ensure_created(self.session.raw_provider(), &metas)
             .await?;
 
         for meta in &metas {
@@ -206,7 +207,7 @@ impl DbContext {
             let rows = self.model_builder.seed_rows_for(&meta.type_id);
             if !rows.is_empty() {
                 MigrationEngine::new(dialect)
-                    .apply_seed_data(&*self.provider, meta, rows)
+                    .apply_seed_data(self.session.raw_provider(), meta, rows)
                     .await?;
             }
         }
@@ -241,7 +242,7 @@ impl DbContext {
             .collect();
         let dialect = self.provider.migration_dialect();
         MigrationEngine::new(dialect)
-            .bootstrap_with_seed(&*self.provider, &metas, &seeds)
+            .bootstrap_with_seed(self.session.raw_provider(), &metas, &seeds)
             .await
     }
 
@@ -257,7 +258,7 @@ impl DbContext {
         let migrations = store.load_all()?;
         let dialect = self.provider.migration_dialect();
         MigrationEngine::new(dialect)
-            .apply_pending(&*self.provider, &migrations)
+            .apply_pending(self.session.raw_provider(), &migrations)
             .await
     }
 
@@ -272,7 +273,7 @@ impl DbContext {
         }
         let dialect = self.provider.migration_dialect();
         MigrationEngine::new(dialect)
-            .ensure_deleted(&*self.provider, &metas)
+            .ensure_deleted(self.session.raw_provider(), &metas)
             .await
     }
 
@@ -304,6 +305,28 @@ impl DbContext {
     /// Returns the database provider.
     pub fn provider(&self) -> &dyn IDatabaseProvider {
         &*self.provider
+    }
+
+    /// Returns a snapshot of this context's read/write statement counters.
+    ///
+    /// `select_count` counts `query` calls (ORM reads, including `include`
+    /// batch loads and internal readback SELECTs); `execute_count` counts
+    /// `execute` calls (INSERT / UPDATE / DELETE and bulk DML). Transaction
+    /// control statements and migration DDL are not counted. Counters are
+    /// per-context and do not affect the shared provider's pool metrics.
+    ///
+    /// The counter works regardless of the `tracing` feature and carries no
+    /// SQL text or parameters.
+    pub fn query_stats(&self) -> QueryStats {
+        self.session.query_stats()
+    }
+
+    /// Resets this context's read/write statement counters to zero.
+    ///
+    /// Intended for tests and benchmarks; production code can use
+    /// [`Self::query_stats`] directly.
+    pub fn reset_query_stats(&mut self) {
+        self.session.reset_query_stats();
     }
 
     /// Returns a read-only reference to the change tracker.
@@ -422,7 +445,8 @@ impl DbContext {
         isolation: Option<IsolationLevel>,
     ) -> EFResult<Box<dyn ITransaction>> {
         let shared = self.session.begin_with(isolation).await?;
-        let facade = SessionConnection::new(Arc::clone(&shared));
+        let facade =
+            SessionConnection::new(Arc::clone(&shared), Arc::clone(self.session.counters()));
         Ok(Box::new(DbTransaction::new_shared(
             shared,
             facade,
@@ -603,7 +627,8 @@ impl DbContext {
             )));
         }
         let shared = self.session.begin_with(isolation).await.map_err(&map_err)?;
-        let facade = SessionConnection::new(Arc::clone(&shared));
+        let facade =
+            SessionConnection::new(Arc::clone(&shared), Arc::clone(self.session.counters()));
         let txn: Box<dyn ITransaction> = Box::new(DbTransaction::new_shared(
             shared,
             facade,

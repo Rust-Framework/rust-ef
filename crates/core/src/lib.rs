@@ -105,6 +105,7 @@ pub mod prelude {
         validate_partition_references_auto, ModelEntry, PartitionViolation, ServiceModel,
         SHARED_MODEL_KEY,
     };
+    pub use crate::observability::QueryStats;
     pub use crate::provider::DbValue;
     pub use crate::provider::IDatabaseProvider;
     pub use crate::provider::IsolationLevel;
